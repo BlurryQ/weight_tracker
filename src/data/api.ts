@@ -11,10 +11,20 @@ export interface RemoteSnapshot {
   settings: SettingsPayload | null
 }
 
+/** Returns the current session, or null when there genuinely isn't one. Throws when supabase-js
+ * *couldn't tell*: with an expired access token getSession() tries a refresh, and if that refresh
+ * fails (offline, project paused, 5xx) it hands back `{ session: null, error }`. Reading only
+ * `session` there used to turn "can't reach the server" into "not signed in", which made the pull
+ * look like a clean no-op and left the sync dot green. The throw makes it a transient failure. */
 async function requireSession() {
-  const { data } = await supabase.auth.getSession()
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
   return data.session
 }
+
+/** fetchAll's "there is no session" result — distinct from both a thrown error (couldn't reach
+ * the server / couldn't check) and null (Supabase isn't configured at all). */
+export const SIGNED_OUT = 'signed-out' as const
 
 // Supabase/PostgREST caps an unranged select at a project-configured max-rows (commonly 1000).
 // Ordered ascending with no explicit range, an oversized table would silently come back
@@ -90,12 +100,15 @@ export async function upsertSettings(settings: SettingsPayload): Promise<void> {
   if (error) fail(error, status)
 }
 
-/** Fetches entries + phase log + settings in parallel. Returns null if not configured or not
- * signed in yet (callers fall back to the local cache in that case). */
-export async function fetchAll(): Promise<RemoteSnapshot | null> {
+/** Fetches entries + phase log + settings in parallel. Returns null if Supabase isn't configured,
+ * SIGNED_OUT if there's definitely no session (no network calls are made past getSession), and
+ * throws on any failure — including getSession itself failing to refresh an expired token. The
+ * session's user id comes back with the data so the caller can check whose rows these are before
+ * merging them into this device's (see the account-mismatch guard in syncCoordinator.ts). */
+export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapshot } | typeof SIGNED_OUT | null> {
   if (!supabaseConfigured) return null
   const session = await requireSession()
-  if (!session) return null
+  if (!session) return SIGNED_OUT
 
   const [entryRows, nutritionRows, phaseLogRows, settingsRes] = await Promise.all([
     fetchAllRows<{ date: string; lbs: number }>('entries', 'date, lbs', 'date'),
@@ -120,10 +133,11 @@ export async function fetchAll(): Promise<RemoteSnapshot | null> {
       }
     : null
 
-  return {
+  const remote: RemoteSnapshot = {
     entries: entryRows.map((r) => ({ date: r.date, lbs: r.lbs })),
     nutrition: nutritionRows.map((r) => ({ date: r.date, kcal: r.kcal })),
     phaseLog: phaseLogRows.map((r) => ({ start: r.start, name: r.name })),
     settings,
   }
+  return { userId: session.user.id, remote }
 }

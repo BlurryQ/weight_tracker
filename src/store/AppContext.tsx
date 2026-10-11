@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { syncHealthConnect } from '../data/healthConnect'
-import { drainQueue, pullRemote, startAutoSync } from '../data/sync'
+import { useAuth } from '../data/AuthGate'
+import { createSyncCoordinator } from '../data/syncCoordinator'
 import { loadSnapshot, saveSnapshot } from '../data/localCache'
-import { mergeRemote, settingsFrom } from '../data/merge'
-import { enqueue, peekAll } from '../data/queue'
+import { settingsFrom } from '../data/merge'
+import { deadLetterCount, enqueue, queueLength } from '../data/queue'
 import { reducer, type Action } from './reducer'
 import { initialState, type AppState } from './types'
 
@@ -68,13 +69,17 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const { auth } = useAuth()
   const [state, reactDispatch] = useReducer(reducer, undefined, () => {
     const base = initialState()
     const cached = loadSnapshot()
     // A genuinely fresh install boots empty — no auto-seeded history. (This used to default to
     // one person's real weigh-in data via a "Reset to the CSV import" feature; removed entirely
     // since that data had no business shipping in every install of this codebase.)
-    return cached ? { ...base, ...cached } : base
+    // The queue counts are read once here so a boot with unsent writes shows them from the first
+    // frame; from then on the coordinator's watchQueue keeps them current.
+    const hydrated = cached ? { ...base, ...cached } : base
+    return { ...hydrated, pendingCount: queueLength(), deadLetterCount: deadLetterCount() }
   })
 
   const stateRef = useRef(state)
@@ -82,52 +87,63 @@ export function AppProvider({ children }: { children: ReactNode }) {
     stateRef.current = state
   }, [state])
 
-  const dispatch = useCallback((action: Action) => {
-    const next = reducer(stateRef.current, action)
-    stateRef.current = next
-    reactDispatch(action)
-    queueSideEffects(action, next)
-    if (navigator.onLine) {
-      void drainQueue((failed) => reactDispatch({ type: 'SET_SYNC_FAILED', failed }))
-    }
-  }, [])
+  // Created once (lazy useState, so no ref is read during render); it holds the sync bookkeeping
+  // (auth, last round-trip, in-flight generation) that has to survive re-renders. Reads state
+  // through stateRef and talks back through reactDispatch — except hydrate, which goes through
+  // the custom dispatch below so a merged snapshot is saved to the local cache and its queued
+  // uploads get drained. That's reached via dispatchRef since dispatch itself closes over the
+  // coordinator; hydrate only ever runs after an awaited pull, long after the effect sets it.
+  const dispatchRef = useRef<(action: Action) => void>(() => {})
+  const [coordinator] = useState(() =>
+    createSyncCoordinator({
+      getLocal: () => stateRef.current,
+      hydrate: (merged) => dispatchRef.current({ type: 'HYDRATE', state: merged }),
+      emit: reactDispatch,
+      isOnline: () => navigator.onLine,
+    }),
+  )
 
-  // Boot: pull the remote snapshot (if configured/signed in) and merge it into local state —
-  // anything recorded locally survives, and local-only rows are queued for upload (see
-  // data/merge.ts). Falls back to whatever the local cache already hydrated synchronously above.
-  // Also retries on regained connectivity/foreground, same as the Health Connect sync and
-  // startAutoSync below — a boot-time failure (e.g. no network yet) would otherwise never get
-  // another attempt.
+  // Every write drains straight away — the coordinator skips it while offline, signed out,
+  // mismatched or not yet sure of the session, and the write just stays queued (and counted in
+  // pendingCount, so the dot says so) until a later sync sends it.
+  const dispatch = useCallback(
+    (action: Action) => {
+      const next = reducer(stateRef.current, action)
+      stateRef.current = next
+      reactDispatch(action)
+      queueSideEffects(action, next)
+      void coordinator.drain()
+    },
+    [coordinator],
+  )
   useEffect(() => {
-    let cancelled = false
-    const run = () => {
-      void pullRemote((failed) => reactDispatch({ type: 'SET_PULL_FAILED', failed })).then((remote) => {
-        if (cancelled || !remote) return
-        // Read the queue and local state now, not before the fetch: writes made while it was in
-        // flight must count as pending / local, or the merge would clobber them.
-        const { state: merged, enqueue: toUpload } = mergeRemote(stateRef.current, remote, peekAll())
-        for (const op of toUpload) enqueue(op)
-        // Through the custom dispatch so the merged result is saved to the local snapshot and
-        // the freshly-queued uploads get drained.
-        dispatch({ type: 'HYDRATE', state: merged })
-      })
-    }
-    run()
+    dispatchRef.current = dispatch
+  }, [dispatch])
+
+  useEffect(() => coordinator.watchQueue(), [coordinator])
+
+  // Auth drives sync: boot (AuthGate's first answer), sign-in after a soft sign-out, a token that
+  // finally refreshed, and sign-out (which stops it). setAuth no-ops when nothing changed, so
+  // StrictMode's double effect run is harmless.
+  useEffect(() => {
+    void coordinator.setAuth(auth)
+  }, [coordinator, auth])
+
+  // Pull + merge + drain again on regained connectivity and on every foreground — a boot-time
+  // failure (e.g. no network yet) would otherwise never get another attempt. Same triggers the
+  // Health Connect sync below uses.
+  useEffect(() => {
+    const run = () => void coordinator.sync()
     const onVisible = () => {
       if (document.visibilityState === 'visible') run()
     }
     window.addEventListener('online', run)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
-      cancelled = true
       window.removeEventListener('online', run)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [dispatch])
-
-  useEffect(() => {
-    return startAutoSync((failed) => reactDispatch({ type: 'SET_SYNC_FAILED', failed }))
-  }, [])
+  }, [coordinator])
 
   // Pull recent daily calorie totals out of Health Connect on boot and whenever the app comes
   // back to the foreground (your calorie-tracking app may have logged more since). Goes through

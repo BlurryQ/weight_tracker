@@ -1,4 +1,5 @@
 import { PERSISTED_KEYS, type PersistedState } from '../store/types'
+import { queueLength } from './queue'
 
 const CACHE_KEY = 'wt.v1'
 
@@ -24,4 +25,15 @@ export function loadSnapshot(): Partial<PersistedState> | null {
   } catch {
     return null
   }
+}
+
+/** Whether this device holds anything a sign-out must not lock the user out of: a cached snapshot
+ * (written on every persisted-state change, so any device that has ever run the app past sign-in
+ * has one) or writes still queued for upload. Only a device with neither — a fresh install — gets
+ * the full-screen sign-in gate; everything else keeps working locally while signed out (see
+ * AuthGate). Deliberately coarse: a snapshot holding only default settings still counts, since
+ * telling "defaults" from "chose these" isn't possible and erring towards access is harmless. */
+export function hasLocalData(): boolean {
+  const snapshot = loadSnapshot()
+  return (snapshot !== null && Object.keys(snapshot).length > 0) || queueLength() > 0
 }

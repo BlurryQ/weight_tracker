@@ -53,8 +53,24 @@ function writeList(key: string, list: unknown[]): void {
   }
 }
 
+const listeners = new Set<() => void>()
+
+/** Subscribes to every change to the queue (enqueue, a synced op removed, an op dead-lettered).
+ * The queue lives in localStorage, outside React, so this is how the UI's pendingCount /
+ * deadLetterCount stay current without reading storage during render. Every mutation funnels
+ * through write() below — recordPermanentFailure writes the dead-letter list *before* the queue —
+ * so one notification per mutation, fired after both lists are settled, covers all of them.
+ * Returns an unsubscribe function. */
+export function onQueueChange(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 const read = () => readList<QueueOp>(QUEUE_KEY)
-const write = (queue: QueueOp[]) => writeList(QUEUE_KEY, queue)
+const write = (queue: QueueOp[]) => {
+  writeList(QUEUE_KEY, queue)
+  for (const listener of listeners) listener()
+}
 
 /** Same op instance across re-reads of localStorage: ts alone isn't unique (a batch enqueued in
  * one millisecond shares it), so match on the op and payload too. */

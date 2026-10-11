@@ -2,7 +2,17 @@ import { addDays, mondayOf, today as todayIso } from '../lib/dates'
 import { applyKeypadKey, toDisplay } from '../lib/format'
 import type { NutritionEntry } from '../lib/energy'
 import { dedupePhaseLog } from '../lib/math'
-import type { AppState, PersistedState, Screen, SolveMode, TrendWindow, TrendWindowMode, Unit } from './types'
+import type {
+  AppState,
+  PersistedState,
+  Screen,
+  ServerContact,
+  SolveMode,
+  SyncAuth,
+  TrendWindow,
+  TrendWindowMode,
+  Unit,
+} from './types'
 import type { PhaseName } from '../lib/math'
 
 export type Action =
@@ -43,8 +53,10 @@ export type Action =
   | { type: 'SHOW_TOAST'; message: string }
   | { type: 'CLEAR_TOAST' }
   | { type: 'HYDRATE'; state: Partial<PersistedState> }
-  | { type: 'SET_SYNC_FAILED'; failed: boolean }
-  | { type: 'SET_PULL_FAILED'; failed: boolean }
+  | { type: 'SET_SYNC_AUTH'; auth: SyncAuth }
+  | { type: 'SET_SERVER_CONTACT'; contact: ServerContact }
+  | { type: 'SET_QUEUE_COUNTS'; pending: number; deadLetters: number }
+  | { type: 'SET_DRAINING'; draining: boolean }
 
 function withPhaseLogAppend(phaseLog: AppState['phaseLog'], start: string, name: PhaseName) {
   return dedupePhaseLog([...phaseLog, { start, name }])
@@ -227,11 +239,17 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'HYDRATE':
       return { ...state, ...action.state, phaseLog: dedupePhaseLog(action.state.phaseLog ?? state.phaseLog), hydrated: true }
 
-    case 'SET_SYNC_FAILED':
-      return { ...state, syncFailed: action.failed }
+    case 'SET_SYNC_AUTH':
+      return { ...state, syncAuth: action.auth }
 
-    case 'SET_PULL_FAILED':
-      return { ...state, pullFailed: action.failed }
+    case 'SET_SERVER_CONTACT':
+      return { ...state, serverContact: action.contact }
+
+    case 'SET_QUEUE_COUNTS':
+      return { ...state, pendingCount: action.pending, deadLetterCount: action.deadLetters }
+
+    case 'SET_DRAINING':
+      return { ...state, draining: action.draining }
 
     default:
       return state

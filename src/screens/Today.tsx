@@ -1,13 +1,13 @@
 import { diffDays, mondayOf, shortDate, today as todayIso } from '../lib/dates'
 import { formatWeight, sgn, toDisplay, unitLabel } from '../lib/format'
 import { avg, currentDir, currentStreak, fitSlope, lastCompletedWeek, signColor, weeklyAverages } from '../lib/math'
-import { deadLetterCount } from '../data/queue'
 import { useApp } from '../store/AppContext'
 import { Chip } from '../components/ui/Chip'
 import { RateBar } from './today/RateBar'
 import { DayStrip } from './today/DayStrip'
 import { EnergyCard } from './today/EnergyCard'
 import { StatCards } from './today/StatCards'
+import { SyncDot } from './today/SyncDot'
 
 const SIGN_COLOR = { lime: 'var(--sign-good)', red: 'var(--sign-bad)', grey: 'var(--text-muted)' } as const
 
@@ -23,40 +23,38 @@ const CHIP_COLORS = {
 
 export function Today() {
   const { state, dispatch } = useApp()
-  const { entries, nutrition, phase, phaseStart, phaseLog, weeklyTarget, unit, syncFailed, pullFailed } = state
+  const { entries, nutrition, phase, phaseStart, phaseLog, weeklyTarget, unit } = state
   const today = todayIso()
-  const stuck = deadLetterCount()
-  const syncBad = syncFailed || pullFailed || stuck > 0
-  const syncMessage = pullFailed
-    ? "Couldn't load from the server — showing this device's copy"
-    : stuck > 0
-      ? `${stuck} change${stuck === 1 ? '' : 's'} rejected by the server`
-      : syncFailed
-        ? 'Changes saved on this device, not yet synced'
-        : 'Synced'
 
   if (entries.length === 0) {
+    // The dot is shown here too: a soft-signed-out device can hold settings but no weigh-ins, and
+    // the dot is the way back to sign-in.
     return (
-      <div style={{ padding: '20px 20px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, marginTop: 120 }}>
-        <div style={{ font: '500 12px "IBM Plex Mono", monospace', color: 'var(--text-dim)', textAlign: 'center' }}>
-          No weigh-ins yet.
+      <div style={{ padding: '0 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <SyncDot />
         </div>
-        <button
-          type="button"
-          onClick={() => dispatch({ type: 'OPEN_SHEET', sheet: today })}
-          style={{
-            padding: '13px 20px',
-            borderRadius: 999,
-            background: 'var(--accent)',
-            color: 'var(--on-accent)',
-            font: '700 13px/1 "Barlow Condensed", sans-serif',
-            letterSpacing: '0.18em',
-            textTransform: 'uppercase',
-            cursor: 'pointer',
-          }}
-        >
-          Log your first weigh-in
-        </button>
+        <div style={{ paddingTop: 20, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, marginTop: 120 }}>
+          <div style={{ font: '500 12px "IBM Plex Mono", monospace', color: 'var(--text-dim)', textAlign: 'center' }}>
+            No weigh-ins yet.
+          </div>
+          <button
+            type="button"
+            onClick={() => dispatch({ type: 'OPEN_SHEET', sheet: today })}
+            style={{
+              padding: '13px 20px',
+              borderRadius: 999,
+              background: 'var(--accent)',
+              color: 'var(--on-accent)',
+              font: '700 13px/1 "Barlow Condensed", sans-serif',
+              letterSpacing: '0.18em',
+              textTransform: 'uppercase',
+              cursor: 'pointer',
+            }}
+          >
+            Log your first weigh-in
+          </button>
+        </div>
       </div>
     )
   }
@@ -87,23 +85,7 @@ export function Today() {
           className="accent-el"
         />
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            aria-label={syncMessage}
-            title={syncMessage}
-            onClick={() => dispatch({ type: 'SHOW_TOAST', message: syncMessage })}
-            style={{ padding: 4, margin: -4, background: 'none', border: 0, cursor: 'pointer', display: 'inline-flex' }}
-          >
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: syncBad ? 'var(--sign-bad)' : 'var(--sign-good)',
-                display: 'inline-block',
-              }}
-            />
-          </button>
+          <SyncDot />
           <span style={{ font: '500 11px "IBM Plex Mono", monospace', color: 'var(--text-dim)' }}>{shortDate(today)}</span>
         </span>
       </div>
