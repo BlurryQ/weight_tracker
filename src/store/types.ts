@@ -7,6 +7,23 @@ export type SolveMode = 'weight' | 'date'
 export type TrendWindow = 8 | 13 | 26 | 52 | 99
 export type { TrendWindowMode }
 
+/** Where sync stands with respect to the account, as resolved by data/syncCoordinator.ts:
+ * - 'unknown': haven't heard yet, or supabase-js couldn't tell (getSession errored — usually an
+ *   expired token that couldn't be refreshed offline). Pulls are tried (they fail honestly);
+ *   drains wait for a confirmed session.
+ * - 'signed-in': a session, belonging to the user this device's data belongs to.
+ * - 'signed-out': genuinely no session. Nothing is sent or fetched; the app runs locally.
+ * - 'mismatch': signed in, but as a different user than the local data belongs to — sync is
+ *   paused so one account's local rows never get pushed into another's.
+ * - 'local-only': Supabase isn't configured at all (dev mode, no .env.local). */
+export type SyncAuth = 'unknown' | 'signed-in' | 'signed-out' | 'mismatch' | 'local-only'
+
+/** The result of the most recent real server round-trip (a pull, or a drain that actually sent
+ * something), in this app session. 'ok' is the "lastSyncOk" flag: set only by success, cleared by
+ * any later transient failure — success is never inferred from the absence of failure. 'none'
+ * until the first round-trip (and again after an auth change), which reads as "checking". */
+export type ServerContact = 'none' | 'ok' | 'failed'
+
 /** State persisted to local cache and, once synced, to Supabase. */
 export interface PersistedState {
   entries: Entry[]
@@ -44,10 +61,19 @@ export interface UiState {
    * they land on the same Monday. */
   openMaintenanceWindow: string | null
   toast: string | null
-  /** Set when the last sync attempt failed and writes remain queued. */
-  syncFailed: boolean
-  /** Set when the last remote pull (boot, or a foreground/online retry) failed. */
-  pullFailed: boolean
+  /** The inputs the Today sync dot derives its status from (store/syncStatus.ts). All of them
+   * are pushed in by data/syncCoordinator.ts — the queue counts mirror localStorage via
+   * onQueueChange, so nothing reads storage during render. */
+  syncAuth: SyncAuth
+  serverContact: ServerContact
+  /** Writes queued on this device, not yet accepted by the server. */
+  pendingCount: number
+  /** Writes the server permanently rejected (parked in the dead-letter list, never deleted). */
+  deadLetterCount: number
+  /** A drain is in flight. While it is, queued writes are being sent rather than stuck, so they
+   * don't flip the dot to "not synced" — otherwise every save would flash it for a few hundred
+   * ms. A drain that fails sets serverContact to 'failed', which does. */
+  draining: boolean
   /** True once the initial local/remote hydration has completed. */
   hydrated: boolean
   /** A phase tapped on Setup's grid but not yet committed — STAGE_PHASE sets this,
@@ -103,8 +129,11 @@ export function initialState(): AppState {
     openWeek: null,
     openMaintenanceWindow: null,
     toast: null,
-    syncFailed: false,
-    pullFailed: false,
+    syncAuth: 'unknown',
+    serverContact: 'none',
+    pendingCount: 0,
+    deadLetterCount: 0,
+    draining: false,
     hydrated: false,
     pendingPhase: null,
     phaseUndo: null,

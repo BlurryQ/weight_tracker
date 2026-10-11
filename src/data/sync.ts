@@ -5,9 +5,10 @@ import {
   upsertEntry,
   upsertPhaseLogEntry,
   upsertSettings,
+  SIGNED_OUT,
   type RemoteSnapshot,
 } from './api'
-import { deadLetterCount, peekAll, recordPermanentFailure, remove, type QueueOp } from './queue'
+import { peekAll, recordPermanentFailure, remove, type QueueOp } from './queue'
 
 async function applyOp(op: QueueOp): Promise<void> {
   switch (op.op) {
@@ -48,28 +49,44 @@ function withTimeout(p: Promise<void>): Promise<void> {
 
 let draining = false
 
+/** What one drainQueue call amounts to, for the sync status:
+ * - 'sent': at least one write reached the server and was answered (accepted, or rejected for
+ *   good and dead-lettered), and the queue is now empty. A real round-trip — the only drain
+ *   result that counts as server contact.
+ * - 'idle': the queue was already empty, so nothing was sent. Says nothing about the server
+ *   either way. (This runs on every foreground, and used to report "healthy" without touching
+ *   the network at all — one of the ways the dot stayed green offline.)
+ * - 'failed': stopped on an error with writes still queued.
+ * - 'busy': another drain was already running; that one reports. */
+export type DrainOutcome = 'sent' | 'idle' | 'failed' | 'busy'
+
 /** Replays queued writes in order, one at a time. Stops (leaving the rest queued) on the first
  * failure, so a transient network blip doesn't reorder or drop later writes. A permanently
  * rejected op gets one attempt per drain; after MAX_ATTEMPTS it's parked in the dead-letter list
- * (not deleted) so it stops blocking everything behind it. Only one drain runs at a time. */
-export async function drainQueue(onSyncFailed: (failed: boolean) => void): Promise<void> {
-  if (draining) return
+ * (not deleted) so it stops blocking everything behind it. Only one drain runs at a time.
+ *
+ * Callers must only drain with a confirmed session (see syncCoordinator.ts): without one the
+ * writes go out under the anon key, and an RLS/not-null rejection of *that* would look permanent
+ * and dead-letter perfectly good data. */
+export async function drainQueue(): Promise<DrainOutcome> {
+  if (draining) return 'busy'
   draining = true
+  let answered = false
   try {
     for (;;) {
       const queue = peekAll()
-      if (!queue.length) {
-        onSyncFailed(deadLetterCount() > 0)
-        return
-      }
+      if (!queue.length) return answered ? 'sent' : 'idle'
       const op = queue[0]
       try {
         await withTimeout(applyOp(op))
         remove(op)
+        answered = true
       } catch (err) {
-        if (isPermanentError(err) && recordPermanentFailure(op, describe(err))) continue
-        onSyncFailed(true)
-        return
+        if (isPermanentError(err) && recordPermanentFailure(op, describe(err))) {
+          answered = true
+          continue
+        }
+        return 'failed'
       }
     }
   } finally {
@@ -82,31 +99,27 @@ function describe(err: unknown): string {
   return [code, message].filter((x) => typeof x === 'string' && x).join(': ') || 'unknown error'
 }
 
-/** Fetches the full remote snapshot on boot. The caller merges it into local state (see
- * data/merge.ts) rather than overwriting. Returns null if not configured/signed in, or if the fetch itself
- * fails (network error, auth issue, etc) — caller keeps local cache either way. */
-export async function pullRemote(onPullFailed: (failed: boolean) => void): Promise<RemoteSnapshot | null> {
+export type PullResult =
+  | { kind: 'ok'; remote: RemoteSnapshot; userId: string }
+  /** No session, and supabase-js reported no error getting that answer — genuinely signed out. */
+  | { kind: 'signed-out' }
+  /** Anything thrown, including getSession() failing to refresh an expired token: transient. */
+  | { kind: 'failed' }
+  /** Supabase isn't configured (no .env.local): local-only mode, nothing to pull. */
+  | { kind: 'unconfigured' }
+
+/** Fetches the full remote snapshot. The caller merges it into local state (see data/merge.ts)
+ * rather than overwriting, and keeps the local cache on every non-'ok' result. "Signed out" and
+ * "failed" are deliberately separate results: conflating them (both used to come back as a
+ * null "nothing to merge") is what kept the sync dot green with the network off. */
+export async function pullRemote(): Promise<PullResult> {
   try {
-    const remote = await fetchAll()
-    onPullFailed(false)
-    return remote
+    const result = await fetchAll()
+    if (result === null) return { kind: 'unconfigured' }
+    if (result === SIGNED_OUT) return { kind: 'signed-out' }
+    return { kind: 'ok', ...result }
   } catch (err) {
     console.error('[sync] pullRemote failed', err)
-    onPullFailed(true)
-    return null
-  }
-}
-
-/** Wires background sync to connectivity/visibility changes. Returns a cleanup function. */
-export function startAutoSync(onSyncFailed: (failed: boolean) => void): () => void {
-  const attempt = () => {
-    void drainQueue(onSyncFailed)
-  }
-  window.addEventListener('online', attempt)
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') attempt()
-  })
-  return () => {
-    window.removeEventListener('online', attempt)
+    return { kind: 'failed' }
   }
 }

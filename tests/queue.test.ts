@@ -7,6 +7,7 @@ vi.mock('../src/data/api', () => ({
   upsertPhaseLogEntry: vi.fn(),
   upsertSettings: vi.fn(),
   fetchAll: vi.fn(),
+  SIGNED_OUT: 'signed-out',
 }))
 
 import * as api from '../src/data/api'
@@ -52,12 +53,12 @@ describe('drainQueue', () => {
   it('a transient error never counts against the op, no matter how often it repeats', async () => {
     upsertEntry.mockRejectedValue(new TypeError('Failed to fetch'))
     entry('2026-08-05')
-    const cb = vi.fn()
-    for (let i = 0; i < MAX_ATTEMPTS * 2; i++) await drainQueue(cb)
+    let outcome
+    for (let i = 0; i < MAX_ATTEMPTS * 2; i++) outcome = await drainQueue()
     expect(peekAll()).toHaveLength(1)
     expect(peekAll()[0].attempts).toBeUndefined()
     expect(deadLetterCount()).toBe(0)
-    expect(cb).toHaveBeenLastCalledWith(true)
+    expect(outcome).toBe('failed')
   })
 
   it('dead-letters an op after 5 permanent failures and carries on with the next one', async () => {
@@ -66,39 +67,44 @@ describe('drainQueue', () => {
     })
     entry('2026-08-05')
     entry('2026-08-06')
-    const cb = vi.fn()
 
     for (let i = 1; i < MAX_ATTEMPTS; i++) {
-      await drainQueue(cb)
+      expect(await drainQueue()).toBe('failed')
       expect(peekAll()).toHaveLength(2) // still blocking, attempts counted
       expect(peekAll()[0].attempts).toBe(i)
     }
     expect(deadLetterCount()).toBe(0)
 
-    await drainQueue(cb) // 5th failure: parked, and the next op proceeds in the same drain
+    // 5th failure: parked, and the next op proceeds in the same drain. The server answered every
+    // request, so this is a real round-trip ('sent'); the dead letter itself is what keeps the
+    // status off green ("rejected", see store/syncStatus.ts).
+    const outcome = await drainQueue()
     expect(peekAll()).toEqual([])
     expect(upsertEntry).toHaveBeenLastCalledWith('2026-08-06', 180)
     expect(deadLetterCount()).toBe(1)
     const parked = JSON.parse(store.get('wt.deadletter')!)[0]
     expect(parked.op.payload).toEqual({ date: '2026-08-05', lbs: 180 })
     expect(parked.error).toContain('violates check constraint')
-    expect(cb).toHaveBeenLastCalledWith(true) // stays "failed" while anything is dead-lettered
+    expect(outcome).toBe('sent')
   })
 
-  it('reports healthy once the queue drains with an empty dead-letter list', async () => {
+  it("reports 'sent' once queued writes actually reach the server", async () => {
     upsertEntry.mockResolvedValue()
     entry('2026-08-05')
-    const cb = vi.fn()
-    await drainQueue(cb)
+    expect(await drainQueue()).toBe('sent')
     expect(peekAll()).toEqual([])
-    expect(cb).toHaveBeenLastCalledWith(false)
+  })
+
+  it("an empty queue is 'idle', not a success — no network contact happened", async () => {
+    expect(await drainQueue()).toBe('idle')
+    expect(upsertEntry).not.toHaveBeenCalled()
   })
 
   it('caps the dead-letter list at 200, dropping the oldest', async () => {
     store.set('wt.deadletter', JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ op: {}, error: `old${i}`, ts: i }))))
     upsertEntry.mockRejectedValue(constraintError())
     entry('2026-08-05')
-    for (let i = 0; i < MAX_ATTEMPTS; i++) await drainQueue(vi.fn())
+    for (let i = 0; i < MAX_ATTEMPTS; i++) await drainQueue()
     const list = JSON.parse(store.get('wt.deadletter')!)
     expect(list).toHaveLength(200)
     expect(list[0].error).toBe('old1')
@@ -109,8 +115,8 @@ describe('drainQueue', () => {
     let release!: () => void
     upsertEntry.mockImplementation(() => new Promise<void>((r) => (release = r)))
     entry('2026-08-05')
-    const first = drainQueue(vi.fn())
-    await drainQueue(vi.fn()) // returns immediately while the first is in flight
+    const first = drainQueue()
+    expect(await drainQueue()).toBe('busy') // returns immediately while the first is in flight
     expect(upsertEntry).toHaveBeenCalledTimes(1)
     release()
     await first
@@ -134,7 +140,7 @@ describe('enqueue — settings coalescing', () => {
     let release!: () => void
     upsertSettings.mockImplementationOnce(() => new Promise<void>((r) => (release = r)))
     enqueue({ op: 'upsert_settings', payload: { ...s, trendWindow: 13 } })
-    const first = drainQueue(vi.fn())
+    const first = drainQueue()
     enqueue({ op: 'upsert_settings', payload: { ...s, trendWindow: 52 } })
     release()
     await first
