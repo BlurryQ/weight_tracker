@@ -186,12 +186,32 @@
   animation: accent-shimmer 300ms ease-out both;
 }
 
+/* Today's sync dot while signed out: a slow ring breathing out from the dot,
+   so "sign back in" reads differently from the static amber of "offline"
+   (see screens/today/SyncDot.tsx). Reduced motion keeps a static ring. */
+@keyframes sync-signin-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--amber) 70%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--amber) 0%, transparent);
+  }
+}
+.sync-dot-signin {
+  animation: sync-signin-pulse 1.8s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     transition: none;
   }
   .accent-el.accent-shimmer {
     animation: none;
+  }
+  .sync-dot-signin {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in oklch, var(--amber) 45%, transparent);
   }
 }
 

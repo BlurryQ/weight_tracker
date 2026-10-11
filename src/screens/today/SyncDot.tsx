@@ -20,6 +20,7 @@ export function SyncDot() {
       style={{ padding: 4, margin: -4, background: 'none', border: 0, cursor: 'pointer', display: 'inline-flex' }}
     >
       <span
+        className={status.kind === 'signed-out' ? 'sync-dot-signin' : undefined}
         style={{
           width: 6,
           height: 6,
