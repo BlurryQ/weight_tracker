@@ -317,23 +317,49 @@ function median(xs: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
+/** A run of consecutive same-side off points is a genuine level shift (e.g. metabolic adaptation
+ * on a long cut), not an outlier, once it spans at least the window plus this many days. A
+ * short-lived disturbance such as two weeks of illness lands in every window that overlaps it,
+ * so with 28-day windows stepped every 14 days it can touch up to 3 consecutive points spanning
+ * 28 days; requiring window + 14 days (42 by default, i.e. 4 points) keeps that case flagged. */
+export const LEVEL_SHIFT_EXTRA_DAYS = 14
+
 /** Tags each gated point `'outlier'` when its maintenance sits far off the median of *all the
  * other* gated points — a relative, self-referential check for the early water-weight/glycogen
  * confound (a first estimate that doesn't match the person's later, settled ones), distinct
- * from `'unreliable'`'s absolute plausibility band. Single pass: every point is judged against
- * the others as-is (a second same-side outlier could mask the first — acceptable for now).
- * Mutates `points` in place. */
-function flagSeriesOutliers(points: MaintenancePoint[]): void {
+ * from `'unreliable'`'s absolute plausibility band. Every point is judged against the others
+ * as-is.
+ *
+ * Level shifts are exempt: consecutive gated points that sit on the same side of the others'
+ * median by at least OUTLIER_ABS_FLOOR form a run, and a run spanning at least
+ * `windowDays + LEVEL_SHIFT_EXTRA_DAYS` is a sustained change (adaptation) — none of its points
+ * are flagged, so the drift maths sees it. Shorter runs are flagged as before. Exported for
+ * tests; mutates `points` in place. */
+export function flagSeriesOutliers(points: MaintenancePoint[], windowDays = ESTIMATE_WINDOW_DAYS): void {
   const gated = points.filter((p) => p.kind === 'ok' && p.maintenance != null)
   if (gated.length < OUTLIER_MIN_GATED) return
-  for (const p of gated) {
+
+  // Per point: which side of the others' median it sits (0 = not meaningfully off), and whether
+  // it clears the full outlier test.
+  const judged = gated.map((p) => {
     const others = gated.filter((o) => o !== p).map((o) => o.maintenance as number)
     const med = median(others)
     const scaledMad = 1.4826 * median(others.map((o) => Math.abs(o - med)))
-    const dev = Math.abs((p.maintenance as number) - med)
-    if (scaledMad <= OUTLIER_BASELINE_MAX_MAD && dev >= OUTLIER_ABS_FLOOR && dev >= OUTLIER_K * scaledMad) {
-      p.seriesFlag = 'outlier'
-    }
+    const diff = (p.maintenance as number) - med
+    const dev = Math.abs(diff)
+    const side = dev >= OUTLIER_ABS_FLOOR ? Math.sign(diff) : 0
+    const outlier = scaledMad <= OUTLIER_BASELINE_MAX_MAD && dev >= OUTLIER_ABS_FLOOR && dev >= OUTLIER_K * scaledMad
+    return { p, side, outlier }
+  })
+
+  const minShiftSpan = windowDays + LEVEL_SHIFT_EXTRA_DAYS
+  let i = 0
+  while (i < judged.length) {
+    let j = i
+    if (judged[i].side !== 0) while (j + 1 < judged.length && judged[j + 1].side === judged[i].side) j++
+    const isShift = judged[i].side !== 0 && diffDays(judged[i].p.date, judged[j].p.date) >= minShiftSpan
+    for (let k = i; k <= j; k++) if (judged[k].outlier && !isShift) judged[k].p.seriesFlag = 'outlier'
+    i = j + 1
   }
 }
 
@@ -381,7 +407,7 @@ export function computeMaintenanceHistory(
     }
   })
 
-  flagSeriesOutliers(points)
+  flagSeriesOutliers(points, windowDays)
   const gated = points.filter((p) => p.kind === 'ok')
   const trend = gated.filter((p) => p.seriesFlag === null)
   return { points, gated, trend, stepDays: weekStep, windowDays }
