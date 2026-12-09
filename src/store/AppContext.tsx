@@ -148,16 +148,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Pull recent daily calorie totals out of Health Connect on boot and whenever the app comes
   // back to the foreground (your calorie-tracking app may have logged more since). Goes through
-  // the custom `dispatch` so changed days are queued to Supabase. No-op off Android.
+  // the custom `dispatch` so changed days are queued to Supabase. No-op off Android. The per-meal
+  // ops are enqueued after that dispatch's drain has already started, so drain once more when the
+  // read finishes — otherwise a day whose meals alone changed would sit queued (amber dot) until
+  // the next action or foreground.
   useEffect(() => {
-    const run = () => void syncHealthConnect(stateRef.current.nutrition, dispatch)
+    const run = () =>
+      void syncHealthConnect(stateRef.current.nutrition, dispatch).then(() => coordinator.drain())
     run()
     const onVisible = () => {
       if (document.visibilityState === 'visible') run()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [dispatch])
+  }, [dispatch, coordinator])
 
   const value = useMemo(() => ({ state, dispatch }), [state, dispatch])
 
