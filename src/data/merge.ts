@@ -1,5 +1,6 @@
 import { mondayOf } from '../lib/dates'
 import { dedupePhaseLog } from '../lib/math'
+import { knownMacros } from '../lib/nutrition'
 import type { PersistedState } from '../store/types'
 import type { RemoteSnapshot } from './api'
 import type { NewQueueOp, QueueOp, SettingsPayload } from './queue'
@@ -56,7 +57,14 @@ export function mergeRemote(local: PersistedState, remote: RemoteSnapshot, queue
         entryPending.add(q.payload.date)
         break
       case 'upsert_nutrition':
-        nutrition.set(q.payload.date, { date: q.payload.date, kcal: q.payload.kcal })
+        // Layer the op over what's there: an op without macros (older build, or none known)
+        // doesn't erase them on the server, so it mustn't erase them here either.
+        nutrition.set(q.payload.date, {
+          ...nutrition.get(q.payload.date),
+          date: q.payload.date,
+          kcal: q.payload.kcal,
+          ...knownMacros(q.payload),
+        })
         nutritionPending.add(q.payload.date)
         break
       case 'upsert_phase':
@@ -66,6 +74,8 @@ export function mergeRemote(local: PersistedState, remote: RemoteSnapshot, queue
       case 'upsert_settings':
         pendingSettings = q.payload
         break
+      case 'upsert_meal_nutrition':
+        break // write-only; nothing in local state to merge
     }
   }
 
@@ -80,7 +90,7 @@ export function mergeRemote(local: PersistedState, remote: RemoteSnapshot, queue
   for (const n of local.nutrition) {
     if (remoteNutritionDates.has(n.date) || nutritionPending.has(n.date)) continue
     nutrition.set(n.date, n)
-    enqueue.push({ op: 'upsert_nutrition', payload: { date: n.date, kcal: n.kcal } })
+    enqueue.push({ op: 'upsert_nutrition', payload: { date: n.date, kcal: n.kcal, ...knownMacros(n) } })
   }
   const remotePhaseMondays = new Set(remote.phaseLog.map((p) => mondayOf(p.start)))
   for (const p of dedupePhaseLog(local.phaseLog)) {

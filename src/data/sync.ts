@@ -3,6 +3,7 @@ import {
   fetchAll,
   upsertDailyNutrition,
   upsertEntry,
+  upsertMealNutrition,
   upsertPhaseLogEntry,
   upsertSettings,
   SIGNED_OUT,
@@ -17,7 +18,9 @@ async function applyOp(op: QueueOp): Promise<void> {
     case 'delete_entry':
       return deleteEntry(op.payload.date)
     case 'upsert_nutrition':
-      return upsertDailyNutrition(op.payload.date, op.payload.kcal)
+      return upsertDailyNutrition(op.payload)
+    case 'upsert_meal_nutrition':
+      return upsertMealNutrition(op.payload)
     case 'upsert_phase':
       return upsertPhaseLogEntry(op.payload.start, op.payload.name)
     case 'upsert_settings':

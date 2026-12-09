@@ -2,6 +2,7 @@ import { addDays, mondayOf, today as todayIso } from '../lib/dates'
 import { applyKeypadKey, toDisplay } from '../lib/format'
 import type { NutritionEntry } from '../lib/energy'
 import { dedupePhaseLog } from '../lib/math'
+import { knownMacros } from '../lib/nutrition'
 import type {
   AppState,
   PersistedState,
@@ -122,7 +123,9 @@ export function reducer(state: AppState, action: Action): AppState {
       // empty list is a no-op (avoids a pointless state churn on every app resume).
       if (!action.entries.length) return state
       const byDate = new Map(state.nutrition.map((n) => [n.date, n]))
-      for (const n of action.entries) byDate.set(n.date, n)
+      // Macros the incoming read doesn't know keep their stored value, mirroring the upsert
+      // (which never sends an unknown macro) — null means unknown, not "now zero".
+      for (const n of action.entries) byDate.set(n.date, { ...byDate.get(n.date), date: n.date, kcal: n.kcal, ...knownMacros(n) })
       return {
         ...state,
         nutrition: [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)),
