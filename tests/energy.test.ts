@@ -4,6 +4,8 @@ import {
   OUTLIER_MIN_GATED,
   computeMaintenanceHistory,
   estimateMaintenance,
+  flagSeriesOutliers,
+  type MaintenancePoint,
   intakeAdjustment,
   targetIntake,
   weeklyKcal,
@@ -336,5 +338,70 @@ describe('weeklyKcal', () => {
       { monday: '2026-08-03', kcal: 2000, n: 3 },
       { monday: '2026-08-10', kcal: 2100, n: 1 },
     ])
+  })
+})
+
+describe('flagSeriesOutliers — sustained shifts are not outliers', () => {
+  // Hand-made series on the default grid (28-day windows, a point every 14 days): a steady
+  // ~3350 baseline, then whatever tail each case appends.
+  const START = '2026-01-05' // a Monday
+  const series = (values: (number | null)[]): MaintenancePoint[] =>
+    values.map((v, i) => ({
+      date: addDays(START, i * 14),
+      windowStart: addDays(START, i * 14 - 27),
+      kind: v == null ? 'insufficient' : 'ok',
+      maintenance: v,
+      meanIntake: v,
+      weightChangeLbs: 0,
+      r2: 0.9,
+      note: '',
+      insufficientReason: null,
+      seriesFlag: null,
+    }))
+  const BASE = [3350, 3380, 3320, 3360, 3340, 3370, 3330, 3350, 3360, 3340]
+  const flagged = (pts: MaintenancePoint[]) => pts.filter((p) => p.seriesFlag === 'outlier').map((p) => p.maintenance)
+
+  it('still flags a lone off point (the early water-weight case)', () => {
+    const pts = series([2800, ...BASE])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts)).toEqual([2800])
+  })
+
+  it('keeps flagging a short dip — e.g. two weeks ill touching up to 3 consecutive points', () => {
+    const pts = series([...BASE, 2750, 2800, 2850, 3350, 3360])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts)).toEqual([2750, 2800, 2850])
+  })
+
+  it('treats 4+ consecutive same-side points spanning window + 14 days as a level shift', () => {
+    const pts = series([...BASE, 2750, 2800, 2850, 2800])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts)).toEqual([])
+  })
+
+  it('counts a same-side point that is off but under the full outlier bar as part of the run', () => {
+    // 3070 is ~280 below the median: not an outlier by itself (under 3 MADs) but clearly on the
+    // low side, so it extends the run rather than breaking it.
+    const pts = series([...BASE, 2690, 2860, 3070, 2900])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts)).toEqual([])
+  })
+
+  it('does not join points on opposite sides into one run', () => {
+    const pts = series([...BASE, 2750, 3950, 2800, 3900])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts).sort()).toEqual([2750, 2800, 3900, 3950])
+  })
+
+  it('uses the window length: a longer window needs a longer run', () => {
+    const pts = series([...BASE, 2750, 2800, 2850, 2800])
+    flagSeriesOutliers(pts, 56) // needs 70 days -> 6 points; 4 isn't enough
+    expect(flagged(pts)).toEqual([2750, 2800, 2850, 2800])
+  })
+
+  it('skips non-gated points without breaking a run', () => {
+    const pts = series([...BASE, 2750, null, 2800, 2850, 2800])
+    flagSeriesOutliers(pts)
+    expect(flagged(pts)).toEqual([])
   })
 })
