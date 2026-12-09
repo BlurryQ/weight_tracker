@@ -122,9 +122,10 @@ export function mealFingerprint(day: MealDay): string {
   return day.meals.map((m) => `${m.kcal},${m.carbsG},${m.proteinG},${m.fatG}`).join('|')
 }
 
-/** Which meal days need sending: those whose fingerprint differs from the last one this device
- * enqueued (catches food moved between meals, where the daily totals don't move), plus any date
- * whose daily totals are being re-sent anyway (`alsoDates`) — that half is backed by server
+/** Which meal days need sending: those whose fingerprint differs from the last one the server
+ * confirmed for this device (see data/mealFingerprints.ts) — catches food moved between meals,
+ * where the daily totals don't move, and any date whose meal write never got through — plus any
+ * date whose daily totals are being re-sent anyway (`alsoDates`). That half is backed by server
  * state, so it covers a fresh install, a switched account or a lost write the same way the daily
  * totals self-heal. */
 export function mealDaysToSend(days: MealDay[], sentFingerprints: Record<string, string>, alsoDates: Set<string>): MealDay[] {

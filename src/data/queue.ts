@@ -49,12 +49,16 @@ function readList<T>(key: string): T[] {
   }
 }
 
-function writeList(key: string, list: unknown[]): void {
+/** Returns false if the write failed (e.g. storage quota), so a move between lists can avoid
+ * clearing the source when the destination didn't take. */
+function writeList(key: string, list: unknown[]): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(list))
+    return true
   } catch {
     // Best-effort — if this throws the op is lost, but the optimistic UI update already
     // happened via the reducer, so the user's action isn't silently dropped from their view.
+    return false
   }
 }
 
@@ -71,10 +75,14 @@ export function onQueueChange(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-const read = () => readList<QueueOp>(QUEUE_KEY)
-const write = (queue: QueueOp[]) => {
-  writeList(QUEUE_KEY, queue)
+const notify = () => {
   for (const listener of listeners) listener()
+}
+const read = () => readList<QueueOp>(QUEUE_KEY)
+const write = (queue: QueueOp[]): boolean => {
+  const ok = writeList(QUEUE_KEY, queue)
+  notify()
+  return ok
 }
 
 /** Same op instance across re-reads of localStorage: ts alone isn't unique (a batch enqueued in
@@ -83,11 +91,23 @@ function sameOp(a: QueueOp, b: QueueOp): boolean {
   return a.ts === b.ts && a.op === b.op && JSON.stringify(a.payload) === JSON.stringify(b.payload)
 }
 
+/** The key under which a newer op of the same kind fully supersedes an older one, or null for op
+ * types that are never coalesced. Settings are one whole row; a meal op carries all four meal
+ * rows for its date. Entry/nutrition/phase ops are deliberately not coalesced. */
+function coalesceKey(op: NewQueueOp): string | null {
+  if (op.op === 'upsert_settings') return 'settings'
+  if (op.op === 'upsert_meal_nutrition') return `meal:${op.payload.date}`
+  return null
+}
+
 export function enqueue(op: NewQueueOp): void {
-  // Settings writes are whole-row last-write-wins, so an older pending one is dead weight —
-  // and one the server rejects would otherwise sit in front of everything queued after it.
-  // If the drain has that older op in flight, it just fails to find it afterwards (see remove()).
-  const queue = op.op === 'upsert_settings' ? read().filter((q) => q.op !== 'upsert_settings') : read()
+  // Settings and per-date meal writes are whole-row last-write-wins, so an older pending one is
+  // dead weight — and one the server rejects would otherwise sit in front of everything queued
+  // after it. (Meal dates are also re-enqueued on every resume until the server confirms them;
+  // see syncMeals.) If the drain has that older op in flight, it just fails to find it afterwards
+  // (see remove()), and only the op that actually succeeded records anything (see drainQueue).
+  const key = coalesceKey(op)
+  const queue = key ? read().filter((q) => coalesceKey(q) !== key) : read()
   queue.push({ ...op, ts: Date.now() } as QueueOp)
   write(queue)
 }
@@ -123,6 +143,60 @@ export function recordPermanentFailure(op: QueueOp, error: string): boolean {
   writeList(DEAD_LETTER_KEY, [...readList<DeadLetter>(DEAD_LETTER_KEY), { op: failed, error, ts: Date.now() }].slice(-DEAD_LETTER_CAP))
   write(queue)
   return true
+}
+
+/** Moves every dead letter back into the queue for another MAX_ATTEMPTS tries (the user asked to
+ * retry — see SyncDot), with attempts and lastError reset. Returns how many dead letters there
+ * were.
+ *
+ * Order: the retried ops are merged into the current queue by their original `ts`, so a replay
+ * stays chronological — a dead letter goes back ahead of anything written after it. The current
+ * queue's own relative order is never changed (it's a stable merge, not a re-sort), and on a
+ * `ts` tie the already-queued op goes first.
+ *
+ * Coalescing: for settings and per-date meal ops, only the newest op (by `ts`) per key is kept,
+ * across both lists — so a stale retried op never overrides a newer queued one. An op that's
+ * already queued (a duplicate left by an interrupted earlier retry) isn't added twice.
+ *
+ * The queue is written first and the dead-letter list cleared only if that write took: a crash
+ * in between duplicates ops rather than losing them, same as recordPermanentFailure. */
+export function retryDeadLetters(): number {
+  const dead = readList<DeadLetter>(DEAD_LETTER_KEY)
+  if (!dead.length) return 0
+  const queue = read()
+  const retried: QueueOp[] = dead
+    .map((d) => {
+      const op = { ...d.op }
+      delete op.attempts
+      delete op.lastError
+      return op
+    })
+    .filter((op) => !queue.some((q) => sameOp(q, op)))
+    .sort((a, b) => a.ts - b.ts) // stable: dead letters with equal ts keep their list order
+
+  const merged: QueueOp[] = []
+  let i = 0
+  for (const q of queue) {
+    while (i < retried.length && retried[i].ts < q.ts) merged.push(retried[i++])
+    merged.push(q)
+  }
+  merged.push(...retried.slice(i))
+
+  // Newest per coalesce key wins; on a ts tie the later in merged order (the queued one) does.
+  const newest = new Map<string, QueueOp>()
+  for (const op of merged) {
+    const key = coalesceKey(op)
+    if (key && (!newest.has(key) || op.ts >= newest.get(key)!.ts)) newest.set(key, op)
+  }
+  const next = merged.filter((op) => {
+    const key = coalesceKey(op)
+    return !key || newest.get(key) === op
+  })
+
+  if (!write(next)) return 0
+  writeList(DEAD_LETTER_KEY, [])
+  notify()
+  return dead.length
 }
 
 export function deadLetterCount(): number {

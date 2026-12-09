@@ -20,7 +20,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
  * 2. mismatch — signed in as someone other than the user this device's data belongs to; sync is
  *    paused (see syncCoordinator.ts). Also opens sign-in, the one fix that needs no new UI.
  * 3. rejected — the server permanently refused some writes (dead-lettered). Not transient, so it
- *    outranks "offline".
+ *    outranks "offline". Tapping the dot moves them back into the queue for another round of
+ *    tries (see SyncDot / retryDeadLetters).
  * 4. offline — the latest real round-trip failed, or writes are queued that no drain is currently
  *    sending (e.g. written with navigator.onLine false, or while the token couldn't refresh).
  * 5. checking — no round-trip has succeeded yet this session (boot, or just after an auth change).
@@ -55,7 +56,7 @@ export function deriveSyncStatus(
   if (s.deadLetterCount > 0) {
     return {
       kind: 'rejected',
-      message: `${plural(s.deadLetterCount, 'change')} rejected by the server`,
+      message: `${plural(s.deadLetterCount, 'change')} rejected by the server — tap to retry`,
       color: 'var(--sign-bad)',
       opensSignIn: false,
     }

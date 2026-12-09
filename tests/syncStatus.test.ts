@@ -344,7 +344,7 @@ describe('deriveSyncStatus precedence', () => {
 
   it('pluralises the pending message and keeps the rejected one', () => {
     expect(deriveSyncStatus({ ...base, pendingCount: 3 }).message).toBe('Not synced — 3 changes saved on this device')
-    expect(deriveSyncStatus({ ...base, deadLetterCount: 1 }).message).toBe('1 change rejected by the server')
+    expect(deriveSyncStatus({ ...base, deadLetterCount: 1 }).message).toBe('1 change rejected by the server — tap to retry')
   })
 
   it('checking is a neutral grey, never the failure red', () => {

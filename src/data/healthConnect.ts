@@ -5,13 +5,13 @@ import {
   groupMeals,
   knownMacros,
   mealDaysToSend,
-  mealFingerprint,
   nutritionChanged,
   round1,
   type MealDay,
   type RawMealSum,
 } from '../lib/nutrition'
 import type { Action } from '../store/reducer'
+import { pruneMealFingerprints, readMealFingerprints } from './mealFingerprints'
 import { enqueue } from './queue'
 
 /** Days of history re-read from Health Connect on each app open. Health Connect only retains
@@ -74,28 +74,9 @@ async function readDailyCaloriesFromDevice(fromIso: string, toIso: string): Prom
     .filter((d) => d.kcal > 0)
 }
 
-/** Per-date fingerprints of the meal rows this device last enqueued, so an unchanged day isn't
- * re-sent on every resume. Pruned to the lookback window; meal data itself is never stored. */
-const MEAL_FP_KEY = 'wt.mealfp'
-
-function readMealFingerprints(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(MEAL_FP_KEY) ?? '{}') as Record<string, string>
-  } catch {
-    return {}
-  }
-}
-
-function writeMealFingerprints(fps: Record<string, string>): void {
-  try {
-    localStorage.setItem(MEAL_FP_KEY, JSON.stringify(fps))
-  } catch {
-    // Worst case the days get re-sent next time — idempotent upserts.
-  }
-}
-
-/** Reads MFP's per-meal breakdown and enqueues every date whose meals changed (or whose daily
- * totals are being re-sent). Each enqueued date carries all four meals, zero-filled. */
+/** Reads MFP's per-meal breakdown and enqueues every date whose meals differ from what the server
+ * last confirmed (or whose daily totals are being re-sent). Each enqueued date carries all four
+ * meals, zero-filled. */
 async function syncMeals(from: string, to: string, dailyChanged: Set<string>): Promise<void> {
   let days: MealDay[]
   try {
@@ -103,14 +84,13 @@ async function syncMeals(from: string, to: string, dailyChanged: Set<string>): P
   } catch {
     return
   }
-  const prev = readMealFingerprints()
-  const send = mealDaysToSend(days, prev, dailyChanged)
-  if (!send.length) return
-  for (const d of send) enqueue({ op: 'upsert_meal_nutrition', payload: { date: d.date, meals: d.meals } })
-  const next: Record<string, string> = {}
-  for (const [date, fp] of Object.entries(prev)) if (date >= from) next[date] = fp
-  for (const d of send) next[d.date] = mealFingerprint(d)
-  writeMealFingerprints(next)
+  pruneMealFingerprints(from)
+  // Fingerprints are only written once the server confirms a date (see drainQueue), so a date
+  // still queued — signed out, offline — is picked again here on every resume; enqueue coalesces
+  // it with the queued one for the same date rather than piling up copies.
+  for (const d of mealDaysToSend(days, readMealFingerprints(), dailyChanged)) {
+    enqueue({ op: 'upsert_meal_nutrition', payload: { date: d.date, meals: d.meals } })
+  }
 }
 
 /** Reads recent daily calorie + macro totals from Health Connect and dispatches only the days
