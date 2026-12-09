@@ -20,7 +20,7 @@ function terseTag(r: InsufficientReason): string {
   return `${r.have}/${r.need} ${gate}`
 }
 
-// Lab module #8 — metabolic adaptation trend. No new formula: estimateMaintenance() called on a
+// Metabolic adaptation trend (graduated from the Lab, where it was module #8). No new formula: estimateMaintenance() called on a
 // rolling basis (every `step` days, over a trailing `window`) and the {date, maintenance, kind}
 // series collected — recomputed live, no new persistence. Step + window are the tunables that
 // "need the most care on window choice", so both are adjustable here. Raw series only, no
@@ -33,6 +33,9 @@ const STEP_MIN = 7
 const STEP_MAX = 28
 const WINDOW_MIN = 14
 const WINDOW_MAX = 56
+/** The series table grows a row every step for as long as there's data, so only the most recent
+ * rows show by default; the rest sit behind a "show all" toggle above them. */
+const SERIES_ROWS_COLLAPSED = 10
 
 function label(text: string) {
   return (
@@ -154,6 +157,7 @@ export function MaintenanceTrendModule() {
 
   const [stepDays, setStepDays] = useState(MAINTENANCE_HISTORY_STEP_DAYS)
   const [windowDays, setWindowDays] = useState(ESTIMATE_WINDOW_DAYS)
+  const [showAllRows, setShowAllRows] = useState(false)
 
   const history = computeMaintenanceHistory(entries, nutrition, phaseLog, today, stepDays, windowDays)
   const { points, gated, trend } = history
@@ -180,7 +184,6 @@ export function MaintenanceTrendModule() {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ font: `700 15px/1 ${COND}`, color: 'var(--accent)' }}>8</span>
         <span style={{ font: `600 9px/1 ${COND}`, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--text-dim)' }}>
           Metabolic adaptation
         </span>
@@ -229,8 +232,17 @@ export function MaintenanceTrendModule() {
           `Series · ${points.length} windows, ${gated.length} gated` +
             (outlierCount ? `, ${outlierCount} outlier` : ''),
         )}
+        {points.length > SERIES_ROWS_COLLAPSED && (
+          <button
+            type="button"
+            onClick={() => setShowAllRows((v) => !v)}
+            style={{ marginTop: 6, padding: 0, background: 'none', border: 0, cursor: 'pointer', font: `500 10px/1.5 ${MONO}`, color: 'var(--accent-text)' }}
+          >
+            {showAllRows ? `Show latest ${SERIES_ROWS_COLLAPSED}` : `… show all ${points.length}`}
+          </button>
+        )}
         <div style={{ marginTop: 6, display: 'grid', gridTemplateColumns: 'auto auto 1fr auto', gap: '3px 10px', font: `500 10px/1.5 ${MONO}` }}>
-          {points.map((p) => {
+          {(showAllRows ? points : points.slice(-SERIES_ROWS_COLLAPSED)).map((p) => {
             const outlier = p.kind === 'ok' && p.seriesFlag === 'outlier'
             // Short, fixed-width-ish tag for the always-visible cell — the full sentence (incl.
             // any phase-clamp note, which is unbounded length) only ever lives in the title
