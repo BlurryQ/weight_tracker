@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { Capacitor } from '@capacitor/core'
 import './index.css'
 import App from './App.tsx'
+import { setupServiceWorker } from './lib/serviceWorker.ts'
+
+setupServiceWorker()
 
 // Match the native status bar to the app's near-black theme — otherwise Android defaults to a
 // light bar that clashes with the dark design on launch.
