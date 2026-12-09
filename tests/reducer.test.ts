@@ -271,3 +271,20 @@ describe('reducer — TOGGLE_MAINTENANCE_WINDOW', () => {
     expect(next.openWeek).toBe('2026-08-03') // unchanged, not cleared by the other field's toggle
   })
 })
+
+describe('reducer — MERGE_NUTRITION', () => {
+  it('stores incoming macros, and keeps stored macros the incoming read does not know', () => {
+    const state = { ...initialState(), nutrition: [{ date: '2026-08-05', kcal: 2000, carbsG: 250, proteinG: 160, fatG: 70 }] }
+    const next = reducer(state, {
+      type: 'MERGE_NUTRITION',
+      entries: [
+        { date: '2026-08-05', kcal: 2100, proteinG: 170, fatG: null },
+        { date: '2026-08-06', kcal: 1900, carbsG: 200, proteinG: 150, fatG: 60 },
+      ],
+    })
+    expect(next.nutrition).toEqual([
+      { date: '2026-08-05', kcal: 2100, carbsG: 250, proteinG: 170, fatG: 70 },
+      { date: '2026-08-06', kcal: 1900, carbsG: 200, proteinG: 150, fatG: 60 },
+    ])
+  })
+})

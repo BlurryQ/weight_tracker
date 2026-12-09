@@ -109,6 +109,48 @@ describe('mergeRemote — nutrition', () => {
   })
 })
 
+describe('mergeRemote — nutrition macros', () => {
+  const macros = { carbsG: 250, proteinG: 160.5, fatG: 70 }
+
+  it('carries remote macros into state', () => {
+    const r = mergeRemote(local(), remote({ nutrition: [{ date: '2026-08-05', kcal: 2100, ...macros }] }), [])
+    expect(r.state.nutrition).toEqual([{ date: '2026-08-05', kcal: 2100, ...macros }])
+  })
+
+  it('pushes a local-only day up with its macros', () => {
+    const r = mergeRemote(local({ nutrition: [{ date: '2026-08-05', kcal: 2100, ...macros }] }), remote(), [])
+    expect(r.enqueue).toContainEqual({ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100, ...macros } })
+  })
+
+  it('pushes a local-only day without macros up without macro keys', () => {
+    const r = mergeRemote(local({ nutrition: [{ date: '2026-08-05', kcal: 2100, carbsG: null }] }), remote(), [])
+    expect(r.enqueue).toContainEqual({ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100 } })
+  })
+
+  it('a pending op with macros wins over the remote row', () => {
+    const r = mergeRemote(
+      local(),
+      remote({ nutrition: [{ date: '2026-08-05', kcal: 2000, carbsG: 1, proteinG: 1, fatG: 1 }] }),
+      [op({ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100, ...macros } })],
+    )
+    expect(r.state.nutrition).toEqual([{ date: '2026-08-05', kcal: 2100, ...macros }])
+  })
+
+  it('a pending op without macros (older build) keeps the remote macros, as the server will', () => {
+    const r = mergeRemote(
+      local(),
+      remote({ nutrition: [{ date: '2026-08-05', kcal: 2000, ...macros }] }),
+      [op({ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100 } })],
+    )
+    expect(r.state.nutrition).toEqual([{ date: '2026-08-05', kcal: 2100, ...macros }])
+  })
+
+  it('ignores queued meal ops (write-only)', () => {
+    const r = mergeRemote(local(), remote(), [op({ op: 'upsert_meal_nutrition', payload: { date: '2026-08-05', meals: [] } })])
+    expect(r.state.nutrition).toEqual([])
+  })
+})
+
 describe('mergeRemote — phaseLog', () => {
   it('unions phases, enqueues local-only ones, and dedupes per week', () => {
     const r = mergeRemote(

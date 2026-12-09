@@ -5,6 +5,7 @@ import { createSyncCoordinator } from '../data/syncCoordinator'
 import { loadSnapshot, saveSnapshot } from '../data/localCache'
 import { settingsFrom } from '../data/merge'
 import { deadLetterCount, enqueue, queueLength } from '../data/queue'
+import { knownMacros } from '../lib/nutrition'
 import { reducer, type Action } from './reducer'
 import { initialState, type AppState } from './types'
 
@@ -35,7 +36,7 @@ function queueSideEffects(action: Action, next: AppState) {
     case 'MERGE_NUTRITION':
       // The reducer already dropped an empty list; here we mirror each changed day to Supabase.
       for (const n of action.entries) {
-        enqueue({ op: 'upsert_nutrition', payload: { date: n.date, kcal: n.kcal } })
+        enqueue({ op: 'upsert_nutrition', payload: { date: n.date, kcal: n.kcal, ...knownMacros(n) } })
       }
       break
     case 'SET_PHASE':

@@ -1,4 +1,5 @@
 import type { PhaseName } from '../lib/math'
+import type { Macros, MealTotals } from '../lib/nutrition'
 import type { SolveMode, TrendWindow, TrendWindowMode, Unit } from '../store/types'
 
 export interface SettingsPayload {
@@ -17,7 +18,11 @@ export interface SettingsPayload {
 export type NewQueueOp =
   | { op: 'upsert_entry'; payload: { date: string; lbs: number } }
   | { op: 'delete_entry'; payload: { date: string } }
-  | { op: 'upsert_nutrition'; payload: { date: string; kcal: number } }
+  // Macros are optional: ops queued by older builds have none, and an absent/null macro is never
+  // sent (see dailyNutritionRow), so replaying one can't null out macros already in the row.
+  | { op: 'upsert_nutrition'; payload: { date: string; kcal: number } & Macros }
+  /** All four meal rows for one date (meal_nutrition). Write-only: never pulled back or merged. */
+  | { op: 'upsert_meal_nutrition'; payload: { date: string; meals: MealTotals[] } }
   | { op: 'upsert_phase'; payload: { start: string; name: PhaseName } }
   | { op: 'upsert_settings'; payload: SettingsPayload }
 

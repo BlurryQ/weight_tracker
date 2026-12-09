@@ -28,3 +28,6 @@ dev-dist
 
 # apks
 *.apk
+
+# Personal MyFitnessPal exports (health data, never commit)
+MFP/

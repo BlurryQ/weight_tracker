@@ -4,6 +4,7 @@ vi.mock('../src/data/api', () => ({
   upsertEntry: vi.fn(),
   deleteEntry: vi.fn(),
   upsertDailyNutrition: vi.fn(),
+  upsertMealNutrition: vi.fn(),
   upsertPhaseLogEntry: vi.fn(),
   upsertSettings: vi.fn(),
   fetchAll: vi.fn(),
@@ -15,6 +16,7 @@ import { deadLetterCount, enqueue, MAX_ATTEMPTS, peekAll } from '../src/data/que
 import { drainQueue, isPermanentError } from '../src/data/sync'
 import { initialState } from '../src/store/types'
 import { settingsFrom } from '../src/data/merge'
+import { dailyNutritionRow, groupMeals } from '../src/lib/nutrition'
 
 // Vitest runs in node here, so give the modules an in-memory localStorage.
 const store = new Map<string, string>()
@@ -146,6 +148,34 @@ describe('enqueue — settings coalescing', () => {
     await first
     expect(upsertSettings).toHaveBeenCalledTimes(2) // the drain loop then sent the newer one
     expect(upsertSettings).toHaveBeenLastCalledWith(expect.objectContaining({ trendWindow: 52 }))
+    expect(peekAll()).toEqual([])
+  })
+})
+
+describe('drainQueue — nutrition ops', () => {
+  it('replays an upsert_nutrition op queued by an older build (no macros) without nulling macro columns', async () => {
+    // Exactly what an older build left in localStorage.
+    store.set('wt.queue', JSON.stringify([{ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100 }, ts: 1 }]))
+    await drainQueue()
+    const upsert = vi.mocked(api.upsertDailyNutrition)
+    expect(upsert).toHaveBeenCalledTimes(1)
+    const sent = upsert.mock.calls[0][0]
+    expect(dailyNutritionRow(sent)).toEqual({ date: '2026-08-05', kcal: 2100 })
+    expect(peekAll()).toEqual([])
+  })
+
+  it('sends macros when the op carries them', async () => {
+    enqueue({ op: 'upsert_nutrition', payload: { date: '2026-08-05', kcal: 2100, carbsG: 250, proteinG: 160.5, fatG: 70 } })
+    await drainQueue()
+    const sent = vi.mocked(api.upsertDailyNutrition).mock.calls[0][0]
+    expect(dailyNutritionRow(sent)).toEqual({ date: '2026-08-05', kcal: 2100, carbs_g: 250, protein_g: 160.5, fat_g: 70 })
+  })
+
+  it('routes upsert_meal_nutrition to one upsert per date', async () => {
+    const meals = groupMeals([{ date: '2026-08-05', meal: 'lunch', kcal: 500, carbsG: 60, proteinG: 40, fatG: 15 }])[0].meals
+    enqueue({ op: 'upsert_meal_nutrition', payload: { date: '2026-08-05', meals } })
+    await drainQueue()
+    expect(vi.mocked(api.upsertMealNutrition)).toHaveBeenCalledWith({ date: '2026-08-05', meals })
     expect(peekAll()).toEqual([])
   })
 })

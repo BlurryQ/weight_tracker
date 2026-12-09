@@ -1,4 +1,5 @@
 import type { NutritionEntry } from '../lib/energy'
+import { dailyNutritionRow, mealNutritionRows, type MealDay } from '../lib/nutrition'
 import type { Entry, PhaseLogEntry } from '../lib/math'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured } from './supabaseClient'
@@ -67,11 +68,22 @@ export async function deleteEntry(date: string): Promise<void> {
   if (error) fail(error, status)
 }
 
-export async function upsertDailyNutrition(date: string, kcal: number): Promise<void> {
+/** Upserts one day's totals. Only the macro columns that are known are sent (dailyNutritionRow),
+ * so an unknown macro leaves the stored value alone rather than nulling it. */
+export async function upsertDailyNutrition(n: NutritionEntry): Promise<void> {
   if (!supabaseConfigured) return
   const { error, status } = await supabase
     .from('daily_nutrition')
-    .upsert({ date, kcal }, { onConflict: 'user_id,date' })
+    .upsert(dailyNutritionRow(n), { onConflict: 'user_id,date' })
+  if (error) fail(error, status)
+}
+
+/** Upserts all four meal rows for one date in a single call. */
+export async function upsertMealNutrition(day: MealDay): Promise<void> {
+  if (!supabaseConfigured) return
+  const { error, status } = await supabase
+    .from('meal_nutrition')
+    .upsert(mealNutritionRows(day), { onConflict: 'user_id,date,meal' })
   if (error) fail(error, status)
 }
 
@@ -112,7 +124,11 @@ export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapsh
 
   const [entryRows, nutritionRows, phaseLogRows, settingsRes] = await Promise.all([
     fetchAllRows<{ date: string; lbs: number }>('entries', 'date, lbs', 'date'),
-    fetchAllRows<{ date: string; kcal: number }>('daily_nutrition', 'date, kcal', 'date'),
+    fetchAllRows<{ date: string; kcal: number; carbs_g: number | null; protein_g: number | null; fat_g: number | null }>(
+      'daily_nutrition',
+      'date, kcal, carbs_g, protein_g, fat_g',
+      'date',
+    ),
     fetchAllRows<{ start: string; name: PhaseLogEntry['name'] }>('phase_log', 'start, name', 'start'),
     supabase.from('settings').select('*').maybeSingle(),
   ])
@@ -135,7 +151,14 @@ export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapsh
 
   const remote: RemoteSnapshot = {
     entries: entryRows.map((r) => ({ date: r.date, lbs: r.lbs })),
-    nutrition: nutritionRows.map((r) => ({ date: r.date, kcal: r.kcal })),
+    nutrition: nutritionRows.map((r) => ({
+      date: r.date,
+      kcal: r.kcal,
+      // numeric columns: coerce defensively in case PostgREST ever hands them back as strings.
+      carbsG: r.carbs_g == null ? null : Number(r.carbs_g),
+      proteinG: r.protein_g == null ? null : Number(r.protein_g),
+      fatG: r.fat_g == null ? null : Number(r.fat_g),
+    })),
     phaseLog: phaseLogRows.map((r) => ({ start: r.start, name: r.name })),
     settings,
   }

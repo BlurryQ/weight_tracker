@@ -31,6 +31,11 @@ const PLAUSIBLE_MAINTENANCE = { lo: 1200, hi: 5000 }
 export interface NutritionEntry {
   date: string
   kcal: number
+  /** Daily macro totals in grams (0.1 g). Null/absent = unknown (e.g. rows written before macros
+   * were read), never 0-as-unknown. */
+  carbsG?: number | null
+  proteinG?: number | null
+  fatG?: number | null
 }
 
 export type MaintenanceKind = 'ok' | 'insufficient' | 'unreliable'
