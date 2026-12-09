@@ -9,6 +9,7 @@ import {
   SIGNED_OUT,
   type RemoteSnapshot,
 } from './api'
+import { recordMealDaySent } from './mealFingerprints'
 import { peekAll, recordPermanentFailure, remove, type QueueOp } from './queue'
 
 async function applyOp(op: QueueOp): Promise<void> {
@@ -82,6 +83,12 @@ export async function drainQueue(): Promise<DrainOutcome> {
       const op = queue[0]
       try {
         await withTimeout(applyOp(op))
+        // The server has confirmed exactly this payload for its date, so only now is the date's
+        // meal fingerprint recorded (never at enqueue: a dead-lettered or lost op must leave the
+        // date to be re-sent). Done for this op even if a newer one for the same date replaced it
+        // in the queue while it was in flight — the newer op records its own when it succeeds.
+        // Written before remove(): a crash in between just re-sends an idempotent upsert.
+        if (op.op === 'upsert_meal_nutrition') recordMealDaySent(op.payload)
         remove(op)
         answered = true
       } catch (err) {
