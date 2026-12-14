@@ -9,6 +9,7 @@ import {
   macroShares,
   normaliseProteinTarget,
   perLbToDisplay,
+  phaseLabels,
   phaseRuns,
   proteinHeadline,
   rangeInUnit,
@@ -264,6 +265,28 @@ describe('phase per week (via phaseAt)', () => {
       { name: 'Cut', start: 3, length: 1 },
       { name: null, start: 4, length: 2 },
     ])
+  })
+})
+
+describe('phaseLabels', () => {
+  const runs = phaseRuns(['Cut', 'Cut', 'Cut', 'Cut', 'Maintain', 'Cut', 'Cut', 'Cut', 'Cut'])
+
+  it('uses the full word where it fits and the initial where it does not', () => {
+    // 40 px slots: CUT (18.6 px) fits in its run; MAINTAIN (49.6 px) doesn't fit one slot
+    expect(phaseLabels(runs, 40, 0, 6.2)).toEqual([
+      { name: 'Cut', start: 0, text: 'Cut' },
+      { name: 'Maintain', start: 4, text: 'M' },
+      { name: 'Cut', start: 5, text: 'Cut' },
+    ])
+  })
+
+  it('drops the shorter run’s label when two would collide', () => {
+    // 5 px slots: the one-week M would run straight into the next CUT, which is the longer run
+    expect(phaseLabels(runs, 5, 0, 6.2).map((l) => `${l.start}:${l.text}`)).toEqual(['0:Cut', '5:Cut'])
+  })
+
+  it('skips weeks with no phase', () => {
+    expect(phaseLabels(phaseRuns([null, null, 'Bulk']), 40, 0, 6.2)).toEqual([{ name: 'Bulk', start: 2, text: 'Bulk' }])
   })
 })
 

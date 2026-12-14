@@ -271,6 +271,40 @@ export function phaseRuns(phases: (PhaseName | null)[]): PhaseRun[] {
   return runs
 }
 
+export interface PhaseLabel {
+  name: PhaseName
+  /** Slot index of the run's first week. */
+  start: number
+  /** The full name, or just its initial (C/B/M/D) when the run is too narrow for the word. */
+  text: string
+}
+
+/** The phase name under the first bar of each run. The full word when it fits inside the run,
+ * otherwise the initial; and where even an initial would run into the next label (a one-week
+ * Maintain right before the Cut resumes, at narrow slot widths), the longer run keeps its label.
+ * Widths are estimates in px: `slotPx` per week, `insetPx` from slot edge to bar edge,
+ * `charPx` per letter. */
+export function phaseLabels(runs: PhaseRun[], slotPx: number, insetPx: number, charPx: number, gapPx = 3): PhaseLabel[] {
+  const kept: (PhaseLabel & { x: number; end: number; length: number })[] = []
+  for (const run of runs) {
+    if (!run.name) continue
+    const x = run.start * slotPx + insetPx
+    const room = run.length * slotPx - insetPx
+    const text = run.name.length * charPx <= room ? run.name : run.name[0]
+    const label = { name: run.name, start: run.start, text, x, end: x + text.length * charPx, length: run.length }
+    let collides = false
+    while (kept.length && x < kept[kept.length - 1].end + gapPx) {
+      if (kept[kept.length - 1].length < run.length) kept.pop()
+      else {
+        collides = true
+        break
+      }
+    }
+    if (!collides) kept.push(label)
+  }
+  return kept.map(({ name, start, text }) => ({ name, start, text }))
+}
+
 /** Which week slots get a "dd/mm" label: all of them up to 8 slots; beyond that every other one
  * (wider strides when even that would collide at `minGapSlots`), always the last, and never one
  * crowding the last. */

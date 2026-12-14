@@ -1,16 +1,38 @@
+import { addDays } from '../lib/dates'
+import { dataCheckFlags, weekPhases, weeklyMacros, windowMondays } from '../lib/macros'
+import { phaseAnchoredShowN, weeklyAverages } from '../lib/math'
 import { useApp } from '../store/AppContext'
+import { DataCheckCard } from './lab/DataCheckCard'
+import { MacrosCard } from './lab/MacrosCard'
+import { ProteinTargetModule } from './setup/ProteinTargetModule'
 
 // The Lab screen — a staging area for analytics that aren't ready to graduate to their real
-// home on Today/Trends. Reached from a row on Setup, not a nav tab. Everything that was staged
-// here (#8 metabolic adaptation + the current-window breakdown behind it) has graduated to
-// Trends' Energy mode — see src/screens/trends/. Lab itself stays alive, empty, ready for
-// whatever experiment comes next.
+// home on Today/Trends/Setup. Reached from a row on Setup, not a nav tab. Currently staging:
+// Macros (protein per lb/kg, the weekly macro split, a kcal-vs-macros data check) and the
+// protein target it compares against. The target block is self-contained
+// (setup/ProteinTargetModule) so it moves to Setup, below "Weekly target", in one line.
 
 const MONO = '"IBM Plex Mono", monospace'
 const COND = '"Barlow Condensed", sans-serif'
 
+const ddmm = (iso: string) => iso.slice(8, 10) + '/' + iso.slice(5, 7)
+
 export function Lab() {
-  const { dispatch } = useApp()
+  const { state, dispatch } = useApp()
+  const { entries, nutrition, phaseLog, unit, trendWindow, trendWindowMode, proteinTargetPerLb } = state
+
+  // The window is Trends' window, worked out exactly as Trends does.
+  const weekly = weeklyAverages(entries)
+  const showN = trendWindowMode === 'weeks' ? trendWindow : phaseAnchoredShowN(weekly, phaseLog, trendWindowMode)
+  const mondays = windowMondays(weekly, nutrition, showN)
+  const weeks = weeklyMacros(nutrition, weekly, mondays, proteinTargetPerLb)
+  const phases = weekPhases(mondays, phaseLog)
+
+  const from = mondays[0]
+  const to = mondays.length ? addDays(mondays[mondays.length - 1], 6) : undefined
+  const flags = from && to ? dataCheckFlags(nutrition, from, to) : []
+  const windowNote =
+    from && to ? `${mondays.length} ${mondays.length === 1 ? 'week' : 'weeks'} · ${ddmm(from)}–${ddmm(to)}` : 'No weeks yet'
 
   return (
     <div style={{ padding: '0 20px 20px' }}>
@@ -46,12 +68,26 @@ export function Lab() {
         Staging for new analytics.
       </div>
 
-      <section style={{ marginTop: 14, padding: '14px 15px', borderRadius: 14, background: 'var(--surface)' }}>
-        <div style={{ font: `500 11px/1.6 ${MONO}`, color: 'var(--text-dim)' }}>
-          Nothing staged right now — validated features graduate to Today or Trends. This is
-          where the next one starts.
-        </div>
-      </section>
+      <MacrosCard weeks={weeks} phases={phases} unit={unit} targetPerLb={proteinTargetPerLb} windowNote={windowNote} />
+
+      <DataCheckCard flags={flags} />
+
+      <div style={{ marginTop: 20, display: 'flex', alignItems: 'baseline', gap: 10 }}>
+        <span
+          style={{
+            font: `600 9.5px/1 ${COND}`,
+            letterSpacing: '0.2em',
+            textTransform: 'uppercase',
+            color: 'var(--text-dim)',
+          }}
+        >
+          Setup
+        </span>
+        <span style={{ font: `500 9.5px/1 ${MONO}`, color: 'var(--text-dim)' }}>moves to Setup when this leaves Lab</span>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <ProteinTargetModule />
+      </div>
     </div>
   )
 }
