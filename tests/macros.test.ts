@@ -21,8 +21,7 @@ import {
   weekPhases,
   weeklyMacros,
   windowAverages,
-  windowMondays,
-} from '../src/lib/macros'
+  windowMondays, finishedDays, headlineWeekLabel } from '../src/lib/macros'
 import { weeklyAverages, type Entry, type PhaseLogEntry } from '../src/lib/math'
 
 const day = (date: string, kcal: number, p?: number | null, c?: number | null, f?: number | null): NutritionEntry => ({
@@ -389,5 +388,25 @@ describe('protein target', () => {
     expect(t).toBe(0.7)
     t = stepProteinTarget(t, 'kg', 1)
     expect(formatTargetRate(t, 'kg')).toBe('1.6')
+  })
+})
+
+describe('finished days only (today is still being logged)', () => {
+  it('drops today and anything after it, keeps earlier days', () => {
+    const rows = [{ date: '2026-12-13' }, { date: '2026-12-14' }, { date: '2026-12-15' }]
+    expect(finishedDays(rows, '2026-12-14').map((r) => r.date)).toEqual(['2026-12-13'])
+  })
+})
+
+describe('headline week label', () => {
+  // 2026-12-14 is a Monday.
+  it('names the current week "this week so far"', () => {
+    expect(headlineWeekLabel('2026-12-14', '2026-12-17')).toBe('this week so far')
+  })
+  it('names the previous week "last week", even on the Monday', () => {
+    expect(headlineWeekLabel('2026-12-07', '2026-12-14')).toBe('last week')
+  })
+  it('names older weeks by their Monday', () => {
+    expect(headlineWeekLabel('2026-11-30', '2026-12-14')).toBe('WC 30/11')
   })
 })

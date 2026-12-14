@@ -391,3 +391,22 @@ export function belowRangeFlag(targetPerLb: number, phase: PhaseName): { row: Ra
   const row = rangeRowFor(phase)
   return rangeStatus(targetPerLb, row) === 'below' ? { row, bottom: PROTEIN_RANGES[row].lo } : null
 }
+
+// --- Finished days only -------------------------------------------------------
+
+/** Today's totals are still being logged in MFP, so the Macros page reads only finished days
+ * (strictly before `today`). Otherwise every morning a half-logged day would drag "this week"
+ * under target. */
+export function finishedDays<T extends { date: string }>(nutrition: T[], today: string): T[] {
+  return nutrition.filter((n) => n.date < today)
+}
+
+/** How to name the headline week relative to today: the current week is "this week so far"
+ * (it is, by construction, only partly finished), the one before is "last week", older ones
+ * read "WC dd/mm". */
+export function headlineWeekLabel(monday: string, today: string): string {
+  const thisMonday = mondayOf(today)
+  if (monday === thisMonday) return 'this week so far'
+  if (monday === addDays(thisMonday, -7)) return 'last week'
+  return 'WC ' + monday.slice(8, 10) + '/' + monday.slice(5, 7)
+}

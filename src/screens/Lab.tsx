@@ -1,5 +1,5 @@
-import { addDays } from '../lib/dates'
-import { dataCheckFlags, weekPhases, weeklyMacros, windowMondays } from '../lib/macros'
+import { addDays, today as todayIso } from '../lib/dates'
+import { dataCheckFlags, finishedDays, headlineWeekLabel, weekPhases, weeklyMacros, windowMondays } from '../lib/macros'
 import { phaseAnchoredShowN, weeklyAverages } from '../lib/math'
 import { useApp } from '../store/AppContext'
 import { DataCheckCard } from './lab/DataCheckCard'
@@ -16,10 +16,19 @@ const MONO = '"IBM Plex Mono", monospace'
 const COND = '"Barlow Condensed", sans-serif'
 
 const ddmm = (iso: string) => iso.slice(8, 10) + '/' + iso.slice(5, 7)
+/** "26/10–20/12", or with years ("22/12/25–20/12/26") once the window crosses a year, so a
+ * 1Y or ALLTIME note can't read as a few days. */
+const windowSpan = (from: string, to: string) =>
+  from.slice(0, 4) === to.slice(0, 4)
+    ? `${ddmm(from)}–${ddmm(to)}`
+    : `${ddmm(from)}/${from.slice(2, 4)}–${ddmm(to)}/${to.slice(2, 4)}`
 
 export function Lab() {
   const { state, dispatch } = useApp()
-  const { entries, nutrition, phaseLog, unit, trendWindow, trendWindowMode, proteinTargetPerLb } = state
+  const { entries, phaseLog, unit, trendWindow, trendWindowMode, proteinTargetPerLb } = state
+  // Finished days only: today is still being logged in MFP.
+  const today = todayIso()
+  const nutrition = finishedDays(state.nutrition, today)
 
   // The window is Trends' window, worked out exactly as Trends does.
   const weekly = weeklyAverages(entries)
@@ -32,7 +41,7 @@ export function Lab() {
   const to = mondays.length ? addDays(mondays[mondays.length - 1], 6) : undefined
   const flags = from && to ? dataCheckFlags(nutrition, from, to) : []
   const windowNote =
-    from && to ? `${mondays.length} ${mondays.length === 1 ? 'week' : 'weeks'} · ${ddmm(from)}–${ddmm(to)}` : 'No weeks yet'
+    from && to ? `${mondays.length} ${mondays.length === 1 ? 'week' : 'weeks'} · ${windowSpan(from, to)}` : 'No weeks yet'
 
   return (
     <div style={{ padding: '0 20px 20px' }}>
@@ -68,7 +77,7 @@ export function Lab() {
         Staging for new analytics.
       </div>
 
-      <MacrosCard weeks={weeks} phases={phases} unit={unit} targetPerLb={proteinTargetPerLb} windowNote={windowNote} />
+      <MacrosCard weeks={weeks} phases={phases} unit={unit} targetPerLb={proteinTargetPerLb} windowNote={windowNote} weekLabel={(monday) => headlineWeekLabel(monday, today)} />
 
       <DataCheckCard flags={flags} />
 

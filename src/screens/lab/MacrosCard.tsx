@@ -98,6 +98,7 @@ export function MacrosCard({
   unit,
   targetPerLb,
   windowNote,
+  weekLabel,
 }: {
   /** One per window slot, oldest first. */
   weeks: MacroWeek[]
@@ -105,6 +106,8 @@ export function MacrosCard({
   phases: (PhaseName | null)[]
   unit: Unit
   targetPerLb: number
+  /** Names the headline week relative to today ("this week so far" / "last week" / "WC dd/mm"). */
+  weekLabel: (monday: string) => string
   windowNote: string
 }) {
   const [mode, setMode] = useState<SplitMode>('g')
@@ -161,7 +164,7 @@ export function MacrosCard({
               <span style={{ marginLeft: 4, font: `500 11px/1 ${MONO}`, color: 'var(--text-dim)' }}>{per}</span>
             </div>
             <div style={{ marginTop: 5, font: `500 10px/1.4 ${MONO}`, color: 'var(--text-dim)' }}>
-              this week · {Math.round(headline.week.proteinDayG as number)} g/day at {formatWeight(headline.week.lbs, unit)}{' '}
+              {weekLabel(headline.week.monday)} · {Math.round(headline.week.proteinDayG as number)} g/day at {formatWeight(headline.week.lbs, unit)}{' '}
               {unitLabel(unit)}
             </div>
           </div>
