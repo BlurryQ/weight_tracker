@@ -10,6 +10,8 @@ interface SegmentedControlProps<T extends string | number> {
   /** 'lg' matches the scale of a standalone, prominent control (e.g. the Trends window picker);
    * default 'sm' is the original compact scale used everywhere else. */
   size?: 'sm' | 'lg'
+  /** Labels are caps by default; turn off for case-sensitive labels like a 'g' (grams) toggle. */
+  uppercase?: boolean
 }
 
 const SIZES = {
@@ -18,7 +20,7 @@ const SIZES = {
 }
 
 /** The pill-track segmented control used for unit, trend window, trend horizon, and Reach mode. */
-export function SegmentedControl<T extends string | number>({ options, value, onChange, size = 'sm' }: SegmentedControlProps<T>) {
+export function SegmentedControl<T extends string | number>({ options, value, onChange, size = 'sm', uppercase = true }: SegmentedControlProps<T>) {
   const scale = SIZES[size]
   return (
     <div
@@ -46,7 +48,7 @@ export function SegmentedControl<T extends string | number>({ options, value, on
               color: active ? 'var(--on-accent)' : 'var(--text-dim)',
               font: scale.font,
               letterSpacing: '0.14em',
-              textTransform: 'uppercase',
+              textTransform: uppercase ? 'uppercase' : 'none',
               cursor: 'pointer',
               whiteSpace: 'nowrap',
             }}
