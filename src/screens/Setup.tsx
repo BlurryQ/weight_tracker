@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { healthConnectSupported, isCalorieAccessGranted, requestCalorieAccess, syncHealthConnect } from '../data/healthConnect'
 import { dayLabel, diffDays, fullDate, mondayOf, today as todayIso } from '../lib/dates'
-import { sgn, toDisplay, toLbs, unitLabel } from '../lib/format'
+import { sgn, stepWeeklyTarget, toDisplay, unitLabel } from '../lib/format'
 import { currentDir, type PhaseName } from '../lib/math'
 import { useApp } from '../store/AppContext'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
@@ -88,10 +88,7 @@ export function Setup() {
   }
 
   function stepTarget(direction: 1 | -1) {
-    const step = unit === 'kg' ? 0.1 : 0.25
-    const newDisplay = toDisplay(weeklyTarget, unit) + direction * step
-    const newLbs = Math.round(toLbs(newDisplay, unit) * 10000) / 10000
-    dispatch({ type: 'SET_WEEKLY_TARGET', value: Math.max(-2, Math.min(2, newLbs)) })
+    dispatch({ type: 'SET_WEEKLY_TARGET', value: stepWeeklyTarget(weeklyTarget, unit, direction) })
   }
 
   return (

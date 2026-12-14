@@ -13,6 +13,17 @@ export function toLbs(value: number, unit: Unit): number {
   return unit === 'kg' ? value / KG_PER_LB : value
 }
 
+/** Setup's weekly-target stepper: one step of 0.1 lb/wk, or 0.05 kg/wk when the unit is kg,
+ * converted back to lbs at the edge (4 dp, so float noise never reaches the stored value) and
+ * clamped to ±2 lb/wk. */
+export const WEEKLY_TARGET_STEP: Record<Unit, number> = { lb: 0.1, kg: 0.05 }
+
+export function stepWeeklyTarget(weeklyTargetLbs: number, unit: Unit, direction: 1 | -1): number {
+  const newDisplay = toDisplay(weeklyTargetLbs, unit) + direction * WEEKLY_TARGET_STEP[unit]
+  const newLbs = Math.round(toLbs(newDisplay, unit) * 10000) / 10000
+  return Math.max(-2, Math.min(2, newLbs))
+}
+
 export function unitLabel(unit: Unit): string {
   return unit === 'kg' ? 'kg' : 'lbs'
 }

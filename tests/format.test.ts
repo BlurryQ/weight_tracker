@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatWeekForClipboard } from '../src/lib/format'
+import { formatWeekForClipboard, sgn, stepWeeklyTarget, toDisplay } from '../src/lib/format'
 import type { Entry } from '../src/lib/math'
 
 const entries: Entry[] = [
@@ -109,5 +109,37 @@ describe('formatWeekForClipboard', () => {
     expect(text).not.toContain('−') // U+2212, the design's minus sign
     expect(text).toContain('-1.1')
     expect(text).toContain('-1.0')
+  })
+})
+
+describe('stepWeeklyTarget — Setup weekly-target stepper', () => {
+  it('steps 0.1 lb/wk in lb', () => {
+    expect(stepWeeklyTarget(-1, 'lb', 1)).toBe(-0.9)
+    expect(stepWeeklyTarget(-1, 'lb', -1)).toBe(-1.1)
+  })
+
+  it('steps 0.05 kg/wk in kg (stored in lbs)', () => {
+    const start = 0.5 / 0.45359237 // exactly 0.5 kg/wk
+    const up = stepWeeklyTarget(start, 'kg', 1)
+    expect(toDisplay(up, 'kg')).toBeCloseTo(0.55, 3)
+    const down = stepWeeklyTarget(start, 'kg', -1)
+    expect(toDisplay(down, 'kg')).toBeCloseTo(0.45, 3)
+  })
+
+  it('shows no float noise after many steps in either unit', () => {
+    let lb = -1
+    for (let i = 0; i < 7; i++) lb = stepWeeklyTarget(lb, 'lb', 1)
+    expect(lb).toBe(-0.3)
+    expect(sgn(toDisplay(lb, 'lb'), 2)).toBe('−0.30')
+
+    let kg = -1
+    for (let i = 0; i < 7; i++) kg = stepWeeklyTarget(kg, 'kg', 1)
+    expect(sgn(toDisplay(kg, 'kg'), 2)).toBe('−0.10')
+    expect(String(kg).split('.')[1]?.length ?? 0).toBeLessThanOrEqual(4)
+  })
+
+  it('keeps the ±2 lb/wk clamp', () => {
+    expect(stepWeeklyTarget(2, 'lb', 1)).toBe(2)
+    expect(stepWeeklyTarget(-2, 'kg', -1)).toBe(-2)
   })
 })
