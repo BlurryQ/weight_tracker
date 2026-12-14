@@ -1,6 +1,7 @@
 import type { NutritionEntry } from '../lib/energy'
 import { dailyNutritionRow, mealNutritionRows, type MealDay } from '../lib/nutrition'
 import type { Entry, PhaseLogEntry } from '../lib/math'
+import { normaliseProteinTarget } from '../lib/macros'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured } from './supabaseClient'
 import type { SettingsPayload } from './queue'
@@ -106,6 +107,11 @@ export async function upsertSettings(settings: SettingsPayload): Promise<void> {
       solve_mode: settings.solveMode,
       target_lbs: settings.targetLbs,
       target_weeks: settings.targetWeeks,
+      // Clamped to the 0011 check constraint so a bad value can never stall the settings queue.
+      // Left out entirely for an op queued by an older build, so replaying it can't reset it.
+      ...(settings.proteinTargetPerLb === undefined
+        ? {}
+        : { protein_target_per_lb: normaliseProteinTarget(settings.proteinTargetPerLb) }),
     },
     { onConflict: 'user_id' },
   )
@@ -146,6 +152,8 @@ export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapsh
         solveMode: settingsRow.solve_mode,
         targetLbs: settingsRow.target_lbs,
         targetWeeks: settingsRow.target_weeks,
+        // numeric column (may arrive as a string); absent/null (pre-0011 row) loads as 1.0.
+        proteinTargetPerLb: normaliseProteinTarget(settingsRow.protein_target_per_lb),
       }
     : null
 

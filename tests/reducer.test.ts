@@ -175,6 +175,24 @@ describe('reducer — SET_TREND_WINDOW_MODE', () => {
   })
 })
 
+describe('reducer — SET_PROTEIN_TARGET', () => {
+  it('defaults to 1.0 g/lb', () => {
+    expect(initialState().proteinTargetPerLb).toBe(1.0)
+  })
+
+  it('sets the target, clamped to the 0.70 floor and the 3.0 DB cap', () => {
+    const s = initialState()
+    expect(reducer(s, { type: 'SET_PROTEIN_TARGET', value: 1.15 }).proteinTargetPerLb).toBe(1.15)
+    expect(reducer(s, { type: 'SET_PROTEIN_TARGET', value: 0.65 }).proteinTargetPerLb).toBe(0.7)
+    expect(reducer(s, { type: 'SET_PROTEIN_TARGET', value: 3.4 }).proteinTargetPerLb).toBe(3.0)
+  })
+
+  it('a HYDRATE without the field (an old cache or settings op) keeps the current value', () => {
+    const s = { ...initialState(), proteinTargetPerLb: 1.1 }
+    expect(reducer(s, { type: 'HYDRATE', state: { unit: 'kg' } }).proteinTargetPerLb).toBe(1.1)
+  })
+})
+
 describe('reducer — MERGE_NUTRITION', () => {
   it('upserts by date with the incoming value winning, sorted ascending', () => {
     const state = {

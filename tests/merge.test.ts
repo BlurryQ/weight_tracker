@@ -211,4 +211,19 @@ describe('mergeRemote — settings', () => {
     expect(r.enqueue.filter((o) => o.op === 'upsert_settings')).toEqual([])
     expect(r.state.trendWindow).toBe(52)
   })
+
+  it('carries proteinTargetPerLb in settingsFrom, and a pending op with it wins over the remote', () => {
+    expect(settingsFrom(local({ proteinTargetPerLb: 1.15 })).proteinTargetPerLb).toBe(1.15)
+    const r = mergeRemote(local(), remote({ settings: { ...pending, proteinTargetPerLb: 0.9 } }), [
+      op({ op: 'upsert_settings', payload: { ...pending, proteinTargetPerLb: 1.2 } }),
+    ])
+    expect(r.state.proteinTargetPerLb).toBe(1.2)
+  })
+
+  it('a pending op from an older build (no proteinTargetPerLb) leaves the local value alone', () => {
+    const { proteinTargetPerLb: _drop, ...old } = pending
+    void _drop
+    const r = mergeRemote(local({ proteinTargetPerLb: 1.1 }), remote(), [op({ op: 'upsert_settings', payload: old })])
+    expect('proteinTargetPerLb' in r.state).toBe(false) // HYDRATE keeps the local 1.1
+  })
 })
