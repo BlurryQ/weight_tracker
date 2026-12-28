@@ -34,15 +34,20 @@ export function formatWeight(lbs: number | null | undefined, unit: Unit): string
   return toDisplay(lbs, unit).toFixed(1)
 }
 
-/** Signed magnitude string: '+1.0' / '−0.7' (real minus sign, matching the design). */
+/** Signed magnitude string: '+1.0' / '−0.7' (real minus sign, matching the design). Anything
+ * that rounds to zero reads '±0.0' — never '−0.0' (e.g. a Maintain phase's 0 lb/wk target). */
 export function sgn(value: number, decimals = 1): string {
-  return (value > 0 ? '+' : '−') + Math.abs(value).toFixed(decimals)
+  const magnitude = Math.abs(value).toFixed(decimals)
+  if (Number(magnitude) === 0) return '±' + magnitude
+  return (value > 0 ? '+' : '−') + magnitude
 }
 
 /** Same as sgn(), but with a plain ASCII hyphen — for text meant to be copied out of the app
  * (clipboard, chat, notes) where the real minus sign can render oddly or get mangled. */
 function plainSgn(value: number, decimals = 1): string {
-  return (value > 0 ? '+' : '-') + Math.abs(value).toFixed(decimals)
+  const magnitude = Math.abs(value).toFixed(decimals)
+  if (Number(magnitude) === 0) return magnitude
+  return (value > 0 ? '+' : '-') + magnitude
 }
 
 /** The plain-text block for one History week, shaped for pasting elsewhere:
