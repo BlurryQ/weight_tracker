@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { reducer } from '../src/store/reducer'
 import { initialState } from '../src/store/types'
-import { diffDays, mondayOf, today } from '../src/lib/dates'
+import { changedPhaseRows } from '../src/lib/math'
+import { addDays, diffDays, mondayOf, today } from '../src/lib/dates'
 
 describe('reducer — SET_PHASE', () => {
   it('is a no-op when tapping the already-selected phase (does not reset the week counter)', () => {
@@ -15,7 +16,7 @@ describe('reducer — SET_PHASE', () => {
     const next = reducer(state, { type: 'SET_PHASE', phase: 'Bulk' })
     expect(next.phase).toBe('Bulk')
     expect(next.phaseStart).toBe(today())
-    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Bulk' })
+    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Bulk', kind: 'phase' })
   })
 })
 
@@ -72,9 +73,9 @@ describe('reducer — STAGE_PHASE / COMMIT_PHASE_CHANGE / UNDO_PHASE_CHANGE (the
     const next = reducer(state, { type: 'COMMIT_PHASE_CHANGE' })
     expect(next.phase).toBe('Bulk')
     expect(next.phaseStart).toBe(today())
-    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Bulk' })
+    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Bulk', kind: 'phase' })
     expect(next.pendingPhase).toBeNull()
-    expect(next.phaseUndo).toEqual({ phase: 'Cut', phaseStart: '2026-08-03', phaseLog: state.phaseLog })
+    expect(next.phaseUndo).toEqual({ phase: 'Cut', phaseStart: '2026-08-03', phaseLog: state.phaseLog, weeklyTarget: -1.0 })
   })
 
   it('UNDO_PHASE_CHANGE with nothing stashed is a no-op', () => {
@@ -102,7 +103,7 @@ describe('reducer — STAGE_PHASE / COMMIT_PHASE_CHANGE / UNDO_PHASE_CHANGE (the
   })
 
   it('CLEAR_TOAST also drops a pending undo stash — undo only lives as long as its toast', () => {
-    const state = { ...initialState(), toast: 'Bulk started', phaseUndo: { phase: 'Cut' as const, phaseStart: '2026-08-03', phaseLog: [] } }
+    const state = { ...initialState(), toast: 'Bulk started', phaseUndo: { phase: 'Cut' as const, phaseStart: '2026-08-03', phaseLog: [], weeklyTarget: -1 } }
     const next = reducer(state, { type: 'CLEAR_TOAST' })
     expect(next.toast).toBeNull()
     expect(next.phaseUndo).toBeNull()
@@ -131,38 +132,44 @@ describe('reducer — SET_PHASE_WEEK', () => {
 })
 
 describe('reducer — LOG_FOLDED_WEEK vs SET_PHASE (the phase-model split)', () => {
-  it('LOG_FOLDED_WEEK appends to phaseLog but leaves phase/phaseStart untouched', () => {
-    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: '2026-08-03' }
+  const cutLog = [{ start: '2026-08-03', name: 'Cut' as const, kind: 'phase' as const }]
+
+  it('LOG_FOLDED_WEEK appends a week tag but leaves phase/phaseStart untouched', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: '2026-08-03', phaseLog: cutLog }
     const next = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
     expect(next.phase).toBe('Cut') // unchanged — still a Cut, just a Deload week within it
     expect(next.phaseStart).toBe('2026-08-03') // week counter keeps running
-    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Deload' })
+    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Deload', kind: 'week' })
   })
 
   it('LOG_FOLDED_WEEK works the same for Maintain', () => {
-    const state = { ...initialState(), phase: 'Bulk' as const, phaseStart: '2026-06-01' }
+    const state = {
+      ...initialState(),
+      phase: 'Bulk' as const,
+      phaseStart: '2026-06-01',
+      phaseLog: [{ start: '2026-06-01', name: 'Bulk' as const, kind: 'phase' as const }],
+    }
     const next = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Maintain' })
     expect(next.phase).toBe('Bulk')
     expect(next.phaseStart).toBe('2026-06-01')
-    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Maintain' })
+    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Maintain', kind: 'week' })
   })
 
-  it('SET_PHASE behavior is unchanged by the split — still a real phase change for all four names', () => {
+  it('SET_PHASE behavior is unchanged by the split — still a real phase change', () => {
     const state = { ...initialState(), phase: 'Cut' as const, phaseStart: '2026-08-03' }
     const next = reducer(state, { type: 'SET_PHASE', phase: 'Maintain' })
     expect(next.phase).toBe('Maintain') // SET_PHASE can still make Maintain the real ongoing phase
     expect(next.phaseStart).toBe(today()) // and it does reset the counter, unlike LOG_FOLDED_WEEK
-    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Maintain' })
+    expect(next.phaseLog[next.phaseLog.length - 1]).toEqual({ start: today(), name: 'Maintain', kind: 'phase' })
   })
 
   it('a folded week logged the same ISO week as a real phase change is superseded by it (last-wins dedupe)', () => {
-    // Both actions append via the same withPhaseLogAppend/dedupePhaseLog path, so ordering
-    // matters the same way it always has for phaseLog — no special-casing needed here.
-    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: '2026-08-03' }
+    // A phase change landing on a tagged week simply replaces the tag (one entry per week).
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: '2026-08-03', phaseLog: cutLog }
     const afterFold = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
     const afterPhaseChange = reducer(afterFold, { type: 'SET_PHASE', phase: 'Bulk' })
     const thisWeekEntries = afterPhaseChange.phaseLog.filter((p) => mondayOf(p.start) === mondayOf(today()))
-    expect(thisWeekEntries).toEqual([{ start: today(), name: 'Bulk' }])
+    expect(thisWeekEntries).toEqual([{ start: today(), name: 'Bulk', kind: 'phase' }])
   })
 })
 
@@ -304,5 +311,104 @@ describe('reducer — MERGE_NUTRITION', () => {
       { date: '2026-08-05', kcal: 2100, carbsG: 250, proteinG: 170, fatG: 70 },
       { date: '2026-08-06', kcal: 1900, carbsG: 200, proteinG: 150, fatG: 60 },
     ])
+  })
+})
+
+describe('reducer — phase kinds', () => {
+  const thisMonday = mondayOf(today())
+  const nextMonday = addDays(thisMonday, 7)
+
+  it('the initial default phase log is a Cut phase start', () => {
+    expect(initialState().phaseLog).toEqual([{ start: today(), name: 'Cut', kind: 'phase' }])
+  })
+
+  it('COMMIT_PHASE_CHANGE, SET_PHASE and RESTART_PHASE write kind phase; LOG_FOLDED_WEEK writes kind week', () => {
+    const base = { ...initialState(), phase: 'Cut' as const, phaseLog: [{ start: '2026-08-03', name: 'Cut' as const }] }
+    const committed = reducer({ ...base, pendingPhase: 'Maintain' as const }, { type: 'COMMIT_PHASE_CHANGE' })
+    expect(committed.phaseLog.at(-1)).toEqual({ start: today(), name: 'Maintain', kind: 'phase' })
+    expect(reducer(base, { type: 'SET_PHASE', phase: 'Bulk' }).phaseLog.at(-1)?.kind).toBe('phase')
+    expect(reducer(base, { type: 'RESTART_PHASE' }).phaseLog.at(-1)).toEqual({ start: today(), name: 'Cut', kind: 'phase' })
+    expect(reducer(base, { type: 'LOG_FOLDED_WEEK', name: 'Maintain' }).phaseLog.at(-1)?.kind).toBe('week')
+  })
+
+  it('a week tag in the current phase start week takes the week and moves the phase start to next Monday', () => {
+    const state = {
+      ...initialState(),
+      phase: 'Maintain' as const,
+      phaseStart: thisMonday,
+      phaseLog: [
+        { start: '2026-08-03', name: 'Cut' as const, kind: 'phase' as const },
+        { start: thisMonday, name: 'Maintain' as const, kind: 'phase' as const },
+      ],
+    }
+    const next = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
+    expect(next.phaseLog).toEqual([
+      { start: '2026-08-03', name: 'Cut', kind: 'phase' },
+      { start: today(), name: 'Deload', kind: 'week' },
+      { start: nextMonday, name: 'Maintain', kind: 'phase' },
+    ])
+    expect(next.phaseStart).toBe(nextMonday)
+    expect(next.phase).toBe('Maintain')
+  })
+
+  it('moves a legacy Cut row (kind week) too — Cut/Bulk rows are phase starts whatever their kind', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: today(), phaseLog: [{ start: today(), name: 'Cut' as const, kind: 'week' as const }] }
+    const next = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Maintain' })
+    expect(next.phaseLog).toEqual([
+      { start: today(), name: 'Maintain', kind: 'week' },
+      { start: nextMonday, name: 'Cut', kind: 'phase' },
+    ])
+    expect(next.phaseStart).toBe(nextMonday)
+  })
+
+  it('a second tag in the same week just replaces the first; the moved phase start stays put', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: today(), phaseLog: [{ start: today(), name: 'Cut' as const, kind: 'phase' as const }] }
+    const once = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
+    const twice = reducer(once, { type: 'LOG_FOLDED_WEEK', name: 'Maintain' })
+    expect(twice.phaseLog).toEqual([
+      { start: today(), name: 'Maintain', kind: 'week' },
+      { start: nextMonday, name: 'Cut', kind: 'phase' },
+    ])
+    expect(twice.phaseStart).toBe(nextMonday)
+  })
+
+  it('a phase change after a tag pushed the phase start forward rewrites that future start too', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: today(), phaseLog: [{ start: today(), name: 'Cut' as const, kind: 'phase' as const }] }
+    const tagged = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
+    const bulk = reducer({ ...tagged, pendingPhase: 'Bulk' as const }, { type: 'COMMIT_PHASE_CHANGE' })
+    expect(bulk.phaseLog).toEqual([
+      { start: today(), name: 'Bulk', kind: 'phase' },
+      { start: nextMonday, name: 'Bulk', kind: 'phase' },
+    ])
+    expect(bulk.phaseStart).toBe(today())
+  })
+
+  it('the sync diff picks up both rows a displacing tag touches (what AppContext upserts)', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, phaseStart: today(), phaseLog: [{ start: today(), name: 'Cut' as const, kind: 'phase' as const }] }
+    const next = reducer(state, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
+    expect(changedPhaseRows(state.phaseLog, next.phaseLog)).toEqual(next.phaseLog)
+    // An ordinary tag elsewhere in a phase changes only its own row.
+    const mid = { ...state, phaseStart: '2026-08-03', phaseLog: [{ start: '2026-08-03', name: 'Cut' as const }] }
+    const tagged = reducer(mid, { type: 'LOG_FOLDED_WEEK', name: 'Deload' })
+    expect(changedPhaseRows(mid.phaseLog, tagged.phaseLog)).toEqual([{ start: today(), name: 'Deload', kind: 'week' }])
+  })
+
+  it('starting a phase sets its default weekly target; undo restores the old one', () => {
+    const base = { ...initialState(), phase: 'Cut' as const, weeklyTarget: -1.4, phaseLog: [{ start: '2026-08-03', name: 'Cut' as const }] }
+    const maintain = reducer({ ...base, pendingPhase: 'Maintain' as const }, { type: 'COMMIT_PHASE_CHANGE' })
+    expect(maintain.weeklyTarget).toBe(0)
+    expect(maintain.phaseUndo?.weeklyTarget).toBe(-1.4)
+    expect(reducer(maintain, { type: 'UNDO_PHASE_CHANGE' }).weeklyTarget).toBe(-1.4)
+
+    const bulk = reducer({ ...maintain, pendingPhase: 'Bulk' as const }, { type: 'COMMIT_PHASE_CHANGE' })
+    expect(bulk.weeklyTarget).toBe(0.5)
+    const cut = reducer({ ...bulk, pendingPhase: 'Cut' as const }, { type: 'COMMIT_PHASE_CHANGE' })
+    expect(cut.weeklyTarget).toBe(-1.0)
+    expect(reducer(cut, { type: 'UNDO_PHASE_CHANGE' }).weeklyTarget).toBe(0.5)
+  })
+
+  it('RESTART_PHASE leaves the weekly target alone', () => {
+    const state = { ...initialState(), phase: 'Cut' as const, weeklyTarget: -1.4 }
+    expect(reducer(state, { type: 'RESTART_PHASE' }).weeklyTarget).toBe(-1.4)
   })
 })

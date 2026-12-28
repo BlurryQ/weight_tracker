@@ -1,5 +1,5 @@
 import { addDays, diffDays, fullDate, mondayOf } from './dates'
-import { fitQualityLabel, leastSquaresFit, phaseSpans, type Entry, type PhaseLogEntry } from './math'
+import { fitQualityLabel, leastSquaresFit, phaseSpans, type Direction, type Entry, type PhaseLogEntry } from './math'
 
 /** Energy equivalent of body **fat** — the tissue a cut mostly strips. 3500 kcal/lb
  * (≈ 7700 kcal/kg), the standard energy-balance constant. */
@@ -72,7 +72,7 @@ export interface MaintenanceEstimate {
   /** Actual span the fit covered, first logged day to today, in days. */
   windowDays: number
   /** ISO date the window actually starts on — `ESTIMATE_WINDOW_DAYS` back, or the current
-   * Cut/Bulk phase start if that's more recent (the clamp). Lets the card explain a short
+   * phase start (Cut/Bulk/Maintain) if that's more recent (the clamp). Lets the card explain a short
    * window right after a phase change. */
   windowStart: string
   /** R² of the weight fit over the window — a trust signal for the number next to it. */
@@ -96,9 +96,9 @@ function round10(n: number): number {
 /** Adaptive-TDEE estimate: rearrange `Δweight ≈ (intake − TDEE) · days / kcalPerLb` to solve
  * for TDEE over a recent window, where kcalPerLb is fat density on a cut and the lower gain
  * density on a bulk (see the constants). The window starts `ESTIMATE_WINDOW_DAYS` back but is
- * pulled forward to the most recent Cut/Bulk phase change if that's more recent, so the average
- * never blends two different diets. Maintain/Deload weeks are left in — the equation
- * self-corrects for them (intake rises as the weight change shrinks). */
+ * pulled forward to the most recent phase change (Cut/Bulk/Maintain) if that's more recent, so the
+ * average never blends two different diets. Week tags (Deload, a Maintain week) are left in — the
+ * equation self-corrects for them (intake rises as the weight change shrinks). */
 export function estimateMaintenance(
   entries: Entry[],
   nutrition: NutritionEntry[],
@@ -178,8 +178,7 @@ export function estimateMaintenance(
   // the logged phase, not the scale sign — so the first flat/down week of a bulk (glycogen and
   // water still settling) still uses the gain value. Falls back to observed direction only when
   // there's no phase history at all.
-  const gaining = lastSpan ? lastSpan.dir === 'Bulk' : weightChangeLbs > 0
-  const kcalPerLb = gaining ? KCAL_PER_LB_GAIN : KCAL_PER_LB_LOSS
+  const kcalPerLb = kcalPerLbFor(lastSpan?.dir ?? null, weightChangeLbs)
   const maintenanceRaw = meanIntake - (weightChangeLbs * kcalPerLb) / spanDays
 
   const completeness = calorieDays / (spanDays + 1)
@@ -212,9 +211,17 @@ export function estimateMaintenance(
   }
 }
 
+/** Energy density of the weight that moved: the gain value on a Bulk, fat on a Cut. A Maintain
+ * phase has no intended direction, so (like having no phase history at all) it goes by the
+ * observed change. */
+export function kcalPerLbFor(dir: Direction | null, weightChangeLbs: number): number {
+  const gaining = dir === 'Bulk' || ((dir === null || dir === 'Maintain') && weightChangeLbs > 0)
+  return gaining ? KCAL_PER_LB_GAIN : KCAL_PER_LB_LOSS
+}
+
 /** Daily calorie target to hit a weekly weight goal: maintenance shifted by the goal's daily
  * energy equivalent. `weeklyTargetLbs` is signed — a −1 lb/wk goal subtracts at fat density
- * (500/day), a +0.5 lb/wk goal adds at the leaner gain density. */
+ * (500/day), a +0.5 lb/wk goal adds at the leaner gain density, and 0 (Maintain) is maintenance. */
 export function targetIntake(maintenance: number, weeklyTargetLbs: number): number {
   const kcalPerLb = weeklyTargetLbs < 0 ? KCAL_PER_LB_LOSS : KCAL_PER_LB_GAIN
   return round10(maintenance + (weeklyTargetLbs * kcalPerLb) / 7)

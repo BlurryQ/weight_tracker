@@ -15,6 +15,10 @@ import {
   lastCompletedWeek,
   longestStreak,
   paceLabel,
+  paceStatus,
+  phaseWeekNumber,
+  isPhaseStart,
+  isWeekTag,
   phaseAnchoredShowN,
   phaseAt,
   phaseSpans,
@@ -190,7 +194,7 @@ describe('phaseAt', () => {
   })
 
   it('returns nulls for a week before any phase history exists', () => {
-    expect(phaseAt('2026-01-01', log)).toEqual({ dir: null, raw: null })
+    expect(phaseAt('2026-01-01', log)).toEqual({ dir: null, raw: null, weekTag: null })
   })
 })
 
@@ -206,7 +210,16 @@ describe('currentDir', () => {
   })
 
   it('defaults to Cut with no span history', () => {
-    expect(currentDir('Maintain', [])).toBe('Cut')
+    expect(currentDir('Deload', [])).toBe('Cut')
+  })
+
+  it('is Maintain when the current phase is Maintain', () => {
+    expect(currentDir('Maintain', log)).toBe('Maintain')
+    expect(currentDir('Maintain', [])).toBe('Maintain')
+  })
+
+  it('folds a legacy Deload phase into an enclosing Maintain span', () => {
+    expect(currentDir('Deload', [{ start: '2026-04-20', name: 'Maintain', kind: 'phase' }])).toBe('Maintain')
   })
 })
 
@@ -221,6 +234,29 @@ describe('signColor', () => {
     expect(signColor(1, 'Cut')).toBe('red')
     expect(signColor(1, 'Bulk')).toBe('lime') // gaining weight on a bulk = good
     expect(signColor(-1, 'Bulk')).toBe('red')
+  })
+
+  it('Maintain: lime within ±0.2 lb/wk of flat, red beyond it either way (no grey band)', () => {
+    expect(signColor(0, 'Maintain')).toBe('lime')
+    expect(signColor(0.2, 'Maintain')).toBe('lime')
+    expect(signColor(-0.2, 'Maintain')).toBe('lime')
+    expect(signColor(0.21, 'Maintain')).toBe('red')
+    expect(signColor(-0.21, 'Maintain')).toBe('red')
+  })
+})
+
+describe('Reach solver — at target', () => {
+  const ctx = { current: 180, slopeLbs: 0.1, lastMonday: '2026-08-24' }
+  it('is atTarget when the target is within a quarter-pound of the latest weekly average', () => {
+    expect(solveByWeight(ctx, 180).kind).toBe('atTarget')
+    expect(solveByWeight({ ...ctx, slopeLbs: 0 }, 180.2).kind).toBe('atTarget')
+    expect(solveByWeight({ ...ctx, slopeLbs: -0.5 }, 179.9).kind).toBe('atTarget')
+  })
+
+  it('still solves (or reports unreachable) a target further away, and survives a 0 target', () => {
+    expect(solveByWeight(ctx, 181).kind).toBe('reachable')
+    expect(solveByWeight(ctx, 0).kind).toBe('unreachable')
+    expect(projectionWeeks('weight', 6, { kind: 'atTarget' })).toBe(6)
   })
 })
 
@@ -567,6 +603,16 @@ describe('phaseTotal', () => {
   })
 })
 
+describe('paceStatus / paceLabel — Maintain tolerance', () => {
+  it('a 0 target is on pace within ±0.2 lb/wk and off pace beyond', () => {
+    expect(paceStatus(0.2, 0).onPace).toBe(true)
+    expect(paceStatus(-0.2, 0).onPace).toBe(true)
+    expect(paceStatus(0.21, 0).onPace).toBe(false)
+    expect(paceLabel(0.2, 0)).toBe('on target')
+    expect(paceLabel(-0.21, 0)).toBe('losing')
+  })
+})
+
 describe('paceLabel', () => {
   it('reads "under target, still losing" when a Cut rate has not caught up to target', () => {
     expect(paceLabel(-0.76, -1.0)).toBe('under target, still losing')
@@ -600,3 +646,116 @@ describe('paceLabel', () => {
 // Exercise the exported types so `Entry` stays honest as a lightweight compile-time check.
 const _typeCheck: Entry = { date: '2026-01-01', lbs: 180 }
 void _typeCheck
+
+describe('phase kinds — isPhaseStart / isWeekTag', () => {
+  it('Cut/Bulk are phase starts whatever their kind (migrated rows are all kind week)', () => {
+    for (const name of ['Cut', 'Bulk'] as const) {
+      expect(isPhaseStart({ name })).toBe(true)
+      expect(isPhaseStart({ name, kind: 'week' })).toBe(true)
+      expect(isPhaseStart({ name, kind: 'phase' })).toBe(true)
+    }
+  })
+
+  it('Maintain is a phase start only with kind phase; legacy (no kind) and migrated (week) rows are week tags', () => {
+    expect(isPhaseStart({ name: 'Maintain', kind: 'phase' })).toBe(true)
+    expect(isWeekTag({ name: 'Maintain' })).toBe(true)
+    expect(isWeekTag({ name: 'Maintain', kind: 'week' })).toBe(true)
+  })
+
+  it('Deload is never a phase start', () => {
+    expect(isWeekTag({ name: 'Deload' })).toBe(true)
+    expect(isWeekTag({ name: 'Deload', kind: 'phase' })).toBe(true)
+  })
+})
+
+describe('phase kinds — spans, labels and grouping', () => {
+  // Cut from 04-20 (a legacy row, kind week), a Deload tag 05-11, a Maintain phase from 06-01
+  // with a Deload tag 06-15 and a Maintain week tag 06-22 inside it, then a Bulk from 07-06.
+  const log: PhaseLogEntry[] = [
+    { start: '2026-04-20', name: 'Cut', kind: 'week' },
+    { start: '2026-05-11', name: 'Deload', kind: 'week' },
+    { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+    { start: '2026-06-15', name: 'Deload', kind: 'week' },
+    { start: '2026-06-22', name: 'Maintain', kind: 'week' },
+    { start: '2026-07-06', name: 'Bulk', kind: 'week' },
+  ]
+
+  it('a Maintain phase makes its own span; week tags never create or break one', () => {
+    expect(phaseSpans(log)).toEqual([
+      { dir: 'Cut', start: '2026-04-20' },
+      { dir: 'Maintain', start: '2026-06-01' },
+      { dir: 'Bulk', start: '2026-07-06' },
+    ])
+  })
+
+  it('legacy Maintain rows with no kind stay one-week tags inside the enclosing span', () => {
+    const legacy: PhaseLogEntry[] = [
+      { start: '2026-04-20', name: 'Cut' },
+      { start: '2026-06-01', name: 'Maintain' },
+    ]
+    expect(phaseSpans(legacy)).toEqual([{ dir: 'Cut', start: '2026-04-20' }])
+    expect(phaseAt('2026-06-01', legacy)).toEqual({ dir: 'Cut', raw: 'Maintain', weekTag: 'Maintain' })
+    expect(phaseAt('2026-06-08', legacy).raw).toBe('Cut')
+  })
+
+  it('consecutive Maintain phase rows merge into one span', () => {
+    const twice: PhaseLogEntry[] = [
+      { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+      { start: '2026-06-29', name: 'Maintain', kind: 'phase' },
+    ]
+    expect(phaseSpans(twice)).toEqual([{ dir: 'Maintain', start: '2026-06-01' }])
+  })
+
+  it('phaseAt labels every untagged week of a Maintain phase as Maintain', () => {
+    for (const m of ['2026-06-01', '2026-06-08', '2026-06-29']) {
+      expect(phaseAt(m, log)).toEqual({ dir: 'Maintain', raw: 'Maintain', weekTag: null })
+    }
+  })
+
+  it('a week tag inside a Maintain phase or a Cut labels just its week', () => {
+    expect(phaseAt('2026-06-15', log)).toEqual({ dir: 'Maintain', raw: 'Deload', weekTag: 'Deload' })
+    expect(phaseAt('2026-06-22', log)).toEqual({ dir: 'Maintain', raw: 'Maintain', weekTag: 'Maintain' })
+    expect(phaseAt('2026-05-11', log)).toEqual({ dir: 'Cut', raw: 'Deload', weekTag: 'Deload' })
+    expect(phaseAt('2026-05-18', log)).toEqual({ dir: 'Cut', raw: 'Cut', weekTag: null })
+  })
+
+  it('foldedWeeks is week tags only', () => {
+    expect(foldedWeeks(log)).toEqual(['2026-05-11', '2026-06-15', '2026-06-22'])
+  })
+
+  it('History groups a Maintain phase into its own span group, tags included', () => {
+    const weekly = Array.from({ length: 14 }, (_, i) => ({ monday: addDays('2026-04-20', i * 7), lbs: 200, n: 7 }))
+    const groups = groupWeeksBySpan(weekly, log)
+    expect(groups.map((g) => [g.span?.dir, g.weeks.length])).toEqual([
+      ['Cut', 6],
+      ['Maintain', 5],
+      ['Bulk', 3],
+    ])
+  })
+
+  it('phaseStart anchors on a Maintain span; lastMaintain uses week tags only, never a Maintain phase start', () => {
+    const weekly = Array.from({ length: 14 }, (_, i) => ({ monday: addDays('2026-04-20', i * 7), lbs: 200, n: 7 }))
+    const maintainNow: PhaseLogEntry[] = log.slice(0, 5) // through the 06-22 Maintain tag, no Bulk
+    // Span start 06-01 is week index 6 of 0..13 -> 8 weeks.
+    expect(phaseAnchoredShowN(weekly, maintainNow, 'phaseStart')).toBe(8)
+    // The Maintain week tag at 06-22 (index 9) -> 5 weeks, not the 06-01 phase start.
+    expect(phaseAnchoredShowN(weekly, maintainNow, 'lastMaintain')).toBe(5)
+
+    const phaseOnly: PhaseLogEntry[] = [
+      { start: '2026-04-20', name: 'Cut' },
+      { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+    ]
+    expect(hasFoldedWeek(phaseOnly, 'Maintain')).toBe(false)
+    // Nothing tagged -> falls back to the phase-start anchor.
+    expect(phaseAnchoredShowN(weekly, phaseOnly, 'lastMaintain')).toBe(phaseAnchoredShowN(weekly, phaseOnly, 'phaseStart'))
+    expect(hasFoldedWeek(maintainNow, 'Maintain')).toBe(true)
+  })
+})
+
+describe('phaseWeekNumber', () => {
+  it('counts 1-based weeks and clamps a future (pushed-forward) phase start to week 1', () => {
+    expect(phaseWeekNumber('2026-06-01', '2026-06-03')).toBe(1)
+    expect(phaseWeekNumber('2026-06-01', '2026-06-15')).toBe(3)
+    expect(phaseWeekNumber('2026-06-08', '2026-06-03')).toBe(1)
+  })
+})

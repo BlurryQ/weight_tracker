@@ -248,8 +248,9 @@ export function proteinHeadline(weeks: MacroWeek[], targetPerLb: number): Protei
 
 // --- Phase per week ---------------------------------------------------------
 
-/** The phase in effect for each week — straight from phaseAt().raw, so a logged Maintain/Deload
- * is that one week only and the enclosing Cut/Bulk resumes either side of it. */
+/** The phase in effect for each week — straight from phaseAt().raw, so a week tag (Deload, a
+ * Maintain week) is that one week only and the enclosing phase resumes either side of it, while
+ * every week of a Maintain phase reads Maintain. */
 export function weekPhases(mondays: string[], log: PhaseLogEntry[]): (PhaseName | null)[] {
   return mondays.map((m) => phaseAt(m, log).raw)
 }

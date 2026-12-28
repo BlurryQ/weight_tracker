@@ -43,7 +43,11 @@ export function ReachCard({
 
   if (solveMode === 'weight') {
     outputLabel = 'You get there'
-    if (weightResult.kind === 'flat') {
+    if (weightResult.kind === 'atTarget') {
+      outputValue = 'There now'
+      outputColor = 'var(--text-primary)'
+      note = `Your latest weekly average, ${formatWeight(current, unit)} ${U}, is already at ${formatWeight(targetLbs, unit)} ${U}.`
+    } else if (weightResult.kind === 'flat') {
       outputValue = 'Flat'
       outputColor = 'var(--text-muted)'
       note = 'The last four weeks are flat — no date to give yet.'

@@ -1,5 +1,5 @@
 import { diffDays, shortDate, today as todayIso } from '../../lib/dates'
-import { KCAL_PER_LB_GAIN, KCAL_PER_LB_LOSS, estimateMaintenance, type MaintenanceEstimate, type NutritionEntry } from '../../lib/energy'
+import { estimateMaintenance, kcalPerLbFor, type MaintenanceEstimate, type NutritionEntry } from '../../lib/energy'
 import { fitQualityLabel, leastSquaresFit, phaseSpans, type Entry, type FitResult, type PhaseLogEntry } from '../../lib/math'
 import { useApp } from '../../store/AppContext'
 
@@ -184,9 +184,12 @@ export function WindowBreakdown({ est, windowEnd, entries, nutrition, phaseLog }
   // Same phase lookup estimateMaintenance() uses internally to pick kcal/lb — recomputed here
   // (not returned by the estimate) so the arithmetic below can name which value was used and why.
   const lastSpan = phaseSpans(phaseLog).filter((s) => s.start <= windowEnd).slice(-1)[0]
-  const gaining = lastSpan ? lastSpan.dir === 'Bulk' : (est.weightChangeLbs ?? 0) > 0
-  const kcalPerLb = gaining ? KCAL_PER_LB_GAIN : KCAL_PER_LB_LOSS
-  const phaseSource = lastSpan ? `${lastSpan.dir} phase` : 'no phase history — using observed direction'
+  const kcalPerLb = kcalPerLbFor(lastSpan?.dir ?? null, est.weightChangeLbs ?? 0)
+  const phaseSource = !lastSpan
+    ? 'no phase history — using observed direction'
+    : lastSpan.dir === 'Maintain'
+      ? 'Maintain phase — using observed direction'
+      : `${lastSpan.dir} phase`
 
   const canCompute = est.maintenance != null && est.weightChangeLbs != null && est.meanIntake != null
 

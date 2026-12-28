@@ -12,16 +12,50 @@ export interface WeeklyAverage {
 }
 
 export type PhaseName = 'Cut' | 'Bulk' | 'Maintain' | 'Deload'
-export type Direction = 'Cut' | 'Bulk'
+/** A span's direction: the standing phases. Deload is never one — it is only ever a week tag. */
+export type Direction = 'Cut' | 'Bulk' | 'Maintain'
+/** 'phase' = the start of a standing phase (Setup's phase grid); 'week' = a one-week tag
+ * (Setup's "Log … week" pills). */
+export type PhaseKind = 'phase' | 'week'
 
 export interface PhaseLogEntry {
   start: string
   name: PhaseName
+  /** Missing on old local snapshots and old queue ops; missing reads as 'week'. */
+  kind?: PhaseKind
 }
 
 export interface PhaseSpan {
   dir: Direction
   start: string
+}
+
+/** Whether a phase-log row starts (or continues) a standing phase. Cut/Bulk always do, whatever
+ * their kind: rows from before the kind column existed all migrated as 'week', and Cut/Bulk can
+ * only ever be phases. Maintain does only when it was logged as a phase; Deload never does. */
+export function isPhaseStart(p: Pick<PhaseLogEntry, 'name' | 'kind'>): boolean {
+  return p.name === 'Cut' || p.name === 'Bulk' || (p.name === 'Maintain' && p.kind === 'phase')
+}
+
+/** The sync payload for a phase-log row: kind always explicit ('week' when it was missing). */
+export function phasePayload(p: PhaseLogEntry): Required<PhaseLogEntry> {
+  return { start: p.start, name: p.name, kind: p.kind ?? 'week' }
+}
+
+/** Phase-log rows in `next` that aren't in `prev` as-is (new, or changed name/kind) — the rows a
+ * phase action needs upserted. A single action can touch two (a week tag plus the phase start it
+ * pushed to next Monday). */
+export function changedPhaseRows(prev: PhaseLogEntry[], next: PhaseLogEntry[]): PhaseLogEntry[] {
+  const before = new Map(prev.map((p) => [p.start, p]))
+  return next.filter((p) => {
+    const b = before.get(p.start)
+    return !b || b.name !== p.name || (b.kind ?? 'week') !== (p.kind ?? 'week')
+  })
+}
+
+/** A one-week tag (Deload, or a Maintain week): labels its own week, never creates or breaks a span. */
+export function isWeekTag(p: Pick<PhaseLogEntry, 'name' | 'kind'>): boolean {
+  return !isPhaseStart(p)
 }
 
 export interface FitResult {
@@ -63,11 +97,10 @@ export function weeklyAverages(entries: Entry[]): WeeklyAverage[] {
     .sort((a, b) => (a.monday < b.monday ? -1 : 1))
 }
 
-/** Cut/Bulk direction implied by a phase name, or null for Maintain/Deload (which fold into the enclosing span). */
-export function dirOf(name: string): Direction | null {
-  if (/bulk/i.test(name)) return 'Bulk'
-  if (/cut/i.test(name)) return 'Cut'
-  return null
+/** The span direction a phase-log row starts, or null for a week tag (which folds into the
+ * enclosing span). */
+export function dirOf(p: Pick<PhaseLogEntry, 'name' | 'kind'>): Direction | null {
+  return isPhaseStart(p) ? (p.name as Direction) : null
 }
 
 /** Deduped by ISO week (last entry wins per week), sorted ascending by start date.
@@ -81,12 +114,13 @@ export function dedupePhaseLog(log: PhaseLogEntry[]): PhaseLogEntry[] {
   return [...seen.values()].sort((a, b) => (a.start < b.start ? -1 : 1))
 }
 
-/** Cut/Bulk spans only, derived from a (deduped) phase log. Deload/Maintain fold into whatever
- * phase they sit inside, and consecutive entries of the same direction merge into one span. */
+/** Standing-phase spans (Cut/Bulk/Maintain), derived from a (deduped) phase log. Week tags fold
+ * into whatever phase they sit inside, and consecutive phase starts of the same direction merge
+ * into one span. */
 export function phaseSpans(log: PhaseLogEntry[]): PhaseSpan[] {
   const out: PhaseSpan[] = []
   for (const p of dedupePhaseLog(log)) {
-    const dir = dirOf(p.name)
+    const dir = dirOf(p)
     if (!dir) continue
     if (out.length && out[out.length - 1].dir === dir) continue
     out.push({ dir, start: mondayOf(p.start) })
@@ -94,53 +128,69 @@ export function phaseSpans(log: PhaseLogEntry[]): PhaseSpan[] {
   return out
 }
 
-/** ISO Mondays where a Deload/Maintain entry starts — these don't create their own chart band
- * (they fold into the enclosing Cut/Bulk span), but are still worth marking on the chart so a
- * "this week should look level, not trending" week is visible at a glance. */
+/** ISO Mondays holding a week tag — these don't create their own chart band (they fold into the
+ * enclosing span), but are still worth marking on the chart so a "this week should look level,
+ * not trending" week is visible at a glance. */
 export function foldedWeeks(log: PhaseLogEntry[]): string[] {
   return dedupePhaseLog(log)
-    .filter((p) => !dirOf(p.name))
+    .filter(isWeekTag)
     .map((p) => mondayOf(p.start))
 }
 
 export interface PhaseAt {
-  /** Folded Cut/Bulk direction in effect for that week (used for the History phase tag). */
+  /** Direction of the enclosing span (used for the History phase tag and sign colours). */
   dir: Direction | null
-  /** The raw phase name in effect (used for the History detail line, e.g. "Deload · 7 of 7 days"). */
+  /** The phase name in effect: the week tag's name on a tagged week, else the span direction
+   * (used for the History detail line, e.g. "Deload · 7 of 7 days", and the Lab's phase strip). */
   raw: PhaseName | null
+  /** The week tag logged for exactly this week, if any. */
+  weekTag: PhaseName | null
 }
 
-/** Which phase was in effect for a given ISO Monday, both the folded Cut/Bulk direction and
- * the raw phase name (so History can show "Deload" while the chart band still reads "Cut").
+/** Which phase was in effect for a given ISO Monday: the enclosing span's direction, and the raw
+ * name (so History can show "Deload" while the chart band still reads "Cut").
  *
- * Deload/Maintain are one-week events, not standing states — a Deload logged for one Monday
- * must not keep labeling every week after it until the next log entry. Only the exact week it
- * was logged for shows the raw name; every other week falls back to the folded Cut/Bulk
- * direction, same as the chart band underneath it. */
+ * Week tags are one-week events, not standing states — a Deload logged for one Monday must not
+ * keep labeling every week after it until the next log entry. Only the exact week it was logged
+ * for shows its name; every other week reads the span direction, same as the chart band
+ * underneath it — so every week of a Maintain phase reads Maintain. */
 export function phaseAt(monday: string, log: PhaseLogEntry[]): PhaseAt {
   const spans = phaseSpans(log)
   const span = spans.filter((p) => p.start <= monday).slice(-1)[0]
   const dir = span ? span.dir : null
 
   const exact = dedupePhaseLog(log).find((p) => mondayOf(p.start) === monday)
-  return { dir, raw: exact ? exact.name : dir }
+  const weekTag = exact && isWeekTag(exact) ? exact.name : null
+  return { dir, raw: weekTag ?? dir, weekTag }
 }
 
-/** The direction (Cut/Bulk) the phase-aware sign rule should use: the current phase if it's
- * Cut/Bulk, otherwise the direction of the enclosing span (Maintain/Deload fold-in), defaulting
- * to Cut if there's no span history at all. */
+/** The direction the phase-aware sign rule should use: the current phase if it's a standing one
+ * (Cut/Bulk/Maintain), otherwise (a legacy Deload phase) the direction of the enclosing span,
+ * defaulting to Cut if there's no span history at all. */
 export function currentDir(phase: PhaseName, log: PhaseLogEntry[]): Direction {
-  const d = dirOf(phase)
-  if (d) return d
+  if (phase !== 'Deload') return phase
   const spans = phaseSpans(log)
   return spans.length ? spans[spans.length - 1].dir : 'Cut'
 }
 
+/** The week counter (1-based) for a phase started `phaseStart`. Clamped to week 1: a week tag
+ * logged in a phase's first week moves that phase's start to the following Monday, so for the
+ * rest of the tagged week phaseStart sits in the future. */
+export function phaseWeekNumber(phaseStart: string, today: string): number {
+  return Math.max(1, Math.floor(diffDays(mondayOf(phaseStart), today) / 7) + 1)
+}
+
 export type SignColor = 'lime' | 'red' | 'grey'
 
-/** |v| < 0.05 -> grey; otherwise lime if the value is "good" for the current phase direction
- * (positive for Bulk, negative for Cut), red if not. */
+/** How far from flat (lbs/wk, either way) still counts as holding weight during a Maintain phase.
+ * Shared by signColor and the pace ring/label. */
+export const MAINTAIN_TOLERANCE_LBS = 0.2
+
+/** Cut/Bulk: |v| < 0.05 -> grey; otherwise lime if the value is "good" for the direction
+ * (positive for Bulk, negative for Cut), red if not. Maintain: lime within ±0.2 lb/wk of flat,
+ * red beyond it either way. `value` is in lbs (per week, for Maintain's tolerance to mean much). */
 export function signColor(value: number, dir: Direction): SignColor {
+  if (dir === 'Maintain') return Math.abs(value) <= MAINTAIN_TOLERANCE_LBS + 1e-9 ? 'lime' : 'red'
   if (Math.abs(value) < 0.05) return 'grey'
   const good = dir === 'Bulk' ? value > 0 : value < 0
   return good ? 'lime' : 'red'
@@ -193,6 +243,7 @@ export interface ReachContext {
 }
 
 export type ReachByWeightResult =
+  | { kind: 'atTarget' }
   | { kind: 'flat' }
   | { kind: 'unreachable'; slopeLbs: number }
   | { kind: 'reachable'; weeks: number; date: string; roundedWeeks: number }
@@ -209,7 +260,13 @@ function dateAtWeeks(lastMonday: string, weeks: number): string {
   return addDays(lastMonday, Math.round(weeks * 7))
 }
 
+/** Within this many lbs of the target weight you're already there — typical during a Maintain
+ * phase with the target set to the weight being held. Without it a target a hair away read as
+ * "Not on this trend … moving away" (weeks under 0.2) or a far-off date on a near-flat slope. */
+export const AT_TARGET_LBS = 0.25
+
 export function solveByWeight(ctx: ReachContext, targetLbs: number): ReachByWeightResult {
+  if (Math.abs(targetLbs - ctx.current) < AT_TARGET_LBS) return { kind: 'atTarget' }
   const flat = Math.abs(ctx.slopeLbs) < FLAT_THRESHOLD
   if (flat) return { kind: 'flat' }
   const weeks = (targetLbs - ctx.current) / ctx.slopeLbs
@@ -257,11 +314,11 @@ export interface PaceStatus {
 
 /** Whether the 4-week rate is keeping pace with the signed weekly target, and by how much.
  * A near-zero weeklyTarget (Maintain — same <0.05 threshold as paceLabel) is "on pace" when the
- * rate is within +/-0.35 lbs/wk of flat; otherwise on-pace means the rate has reached at least
+ * rate is within ±MAINTAIN_TOLERANCE_LBS (0.2 lbs/wk) of flat, same as signColor's Maintain rule; otherwise on-pace means the rate has reached at least
  * 75% of the signed target. */
 export function paceStatus(slopeLbs: number, weeklyTarget: number): PaceStatus {
   if (Math.abs(weeklyTarget) < 0.05) {
-    const onPace = Math.abs(slopeLbs) < 0.35
+    const onPace = Math.abs(slopeLbs) <= MAINTAIN_TOLERANCE_LBS + 1e-9
     return { onPace, pct: onPace ? 100 : 60 }
   }
   const onPace = weeklyTarget < 0 ? slopeLbs <= weeklyTarget * 0.75 : slopeLbs >= weeklyTarget * 0.75
@@ -366,9 +423,9 @@ export interface WeekGroup {
   weeks: WeeklyAverage[]
 }
 
-/** Buckets ascending weekly averages into their `phaseSpans()` span (Cut/Bulk only — same
- * folding rule as the chart bands: a Deload/Maintain week stays inside whichever Cut/Bulk
- * section it falls in, it does not get its own group). Each week keeps its own identity inside
+/** Buckets ascending weekly averages into their `phaseSpans()` span (Cut/Bulk/Maintain — same
+ * folding rule as the chart bands: a week tag stays inside whichever span it falls in, it does
+ * not get its own group). Each week keeps its own identity inside
  * the group — callers must still call `phaseAt()` per week for tags/colors, grouping is purely
  * presentational. */
 export function groupWeeksBySpan(weekly: WeeklyAverage[], log: PhaseLogEntry[]): WeekGroup[] {
@@ -397,12 +454,13 @@ export type PhaseAnchorMode = Exclude<TrendWindowMode, 'weeks'>
  * Trends anchor picker hides an anchor entirely (rather than showing a dead toggle) when this
  * is false. */
 export function hasFoldedWeek(log: PhaseLogEntry[], name: 'Deload' | 'Maintain'): boolean {
-  return dedupePhaseLog(log).some((p) => p.name === name)
+  return dedupePhaseLog(log).some((p) => p.name === name && isWeekTag(p))
 }
 
 /** How many trailing weekly points to show when the window is anchored to a phase event instead
- * of a fixed week count. Anchor = the current Cut/Bulk span's start (`phaseStart`), the most
- * recent Deload week (`lastDeload`), or the most recent Maintain week (`lastMaintain`) — any of
+ * of a fixed week count. Anchor = the current span's start (`phaseStart`, Maintain spans
+ * included), the most recent Deload week tag (`lastDeload`), or the most recent Maintain week tag
+ * (`lastMaintain` — never a Maintain phase start) — any of
  * the latter two fall back to the phase-start anchor when none has been logged yet, avoiding an
  * undefined window rather than a genuinely different anchor. Floored at 3 weeks (the chart
  * already needs >=2 points to render at all) and capped at however much history actually
@@ -416,7 +474,7 @@ export function phaseAnchoredShowN(weekly: WeeklyAverage[], log: PhaseLogEntry[]
   if (mode !== 'phaseStart') {
     const foldedName = mode === 'lastDeload' ? 'Deload' : 'Maintain'
     const folded = dedupePhaseLog(log)
-      .filter((p) => p.name === foldedName)
+      .filter((p) => p.name === foldedName && isWeekTag(p))
       .map((p) => mondayOf(p.start))
     if (folded.length) anchor = folded[folded.length - 1]
   }
@@ -447,7 +505,7 @@ export function phaseTotal(weeks: WeeklyAverage[]): PhaseTotal {
  * flat/gaining/losing. */
 export function paceLabel(slopeLbs: number, weeklyTarget: number): string {
   if (Math.abs(weeklyTarget) < 0.05) {
-    if (Math.abs(slopeLbs) < 0.35) return 'on target'
+    if (Math.abs(slopeLbs) <= MAINTAIN_TOLERANCE_LBS + 1e-9) return 'on target'
     return slopeLbs > 0 ? 'gaining' : 'losing'
   }
   const verb = slopeLbs > 0 ? 'gaining' : slopeLbs < 0 ? 'losing' : 'flat'

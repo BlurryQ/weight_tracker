@@ -95,6 +95,26 @@ describe('estimateMaintenance', () => {
     expect(est.calorieDays).toBe(19)
   })
 
+  it('a Maintain phase is its own span: clamps the window, and costs by the observed direction', () => {
+    const phaseLog: PhaseLogEntry[] = [
+      { start: '2026-06-01', name: 'Cut' },
+      { start: '2026-08-15', name: 'Maintain', kind: 'phase' },
+    ]
+    const up = scenario(28, { start: 180, lbsPerWeek: 0.1, kcal: 2500 })
+    const gaining = estimateMaintenance(up.entries, up.nutrition, phaseLog, TODAY)
+    expect(gaining.windowStart).toBe('2026-08-10')
+    // drifting up 0.1 lb/wk: gain density 3100/lb => 2500 - 44 = 2460 (loss density would give 2450)
+    expect(gaining.maintenance).toBe(2460)
+
+    const down = scenario(28, { start: 180, lbsPerWeek: -0.1, kcal: 2500 })
+    // drifting down 0.1 lb/wk: loss density 3500/lb => 2500 + 50 = 2550
+    expect(estimateMaintenance(down.entries, down.nutrition, phaseLog, TODAY).maintenance).toBe(2550)
+
+    // A Maintain *week tag* (legacy row, no kind) doesn't clamp anything.
+    const tagged = estimateMaintenance(up.entries, up.nutrition, [phaseLog[0], { start: '2026-08-15', name: 'Maintain' }], TODAY)
+    expect(tagged.windowStart).toBe(addDays(TODAY, -27))
+  })
+
   it('reports the effective window start — the raw 28d start, or the phase clamp if later', () => {
     const { entries, nutrition } = scenario(28, { start: 185, lbsPerWeek: -0.5, kcal: 2000 })
 

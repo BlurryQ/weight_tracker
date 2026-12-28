@@ -6,6 +6,7 @@ import { loadSnapshot, saveSnapshot } from '../data/localCache'
 import { settingsFrom } from '../data/merge'
 import { deadLetterCount, enqueue, queueLength } from '../data/queue'
 import { knownMacros } from '../lib/nutrition'
+import { changedPhaseRows, phasePayload } from '../lib/math'
 import { reducer, type Action } from './reducer'
 import { initialState, type AppState } from './types'
 
@@ -23,10 +24,10 @@ const SETTINGS_ACTION_TYPES = new Set<Action['type']>([
 ])
 
 /** Queues the sync side effects implied by one action, using the action's own payload for
- * entry/phase writes (so we never need to diff state) and the freshly-reduced `next` state for
+ * entry writes, a diff of phaseLog for phase writes, and the freshly-reduced `next` state for
  * whole-settings writes. Every persisted-state action also re-saves the local snapshot, keeping
  * the cache authoritative for instant offline reads on the next boot. */
-function queueSideEffects(action: Action, next: AppState) {
+function queueSideEffects(action: Action, prev: AppState, next: AppState) {
   switch (action.type) {
     case 'SAVE_ENTRY':
       enqueue({ op: 'upsert_entry', payload: { date: action.date, lbs: action.lbs } })
@@ -44,15 +45,15 @@ function queueSideEffects(action: Action, next: AppState) {
     case 'RESTART_PHASE':
     case 'COMMIT_PHASE_CHANGE':
     case 'UNDO_PHASE_CHANGE': {
-      const last = next.phaseLog[next.phaseLog.length - 1]
-      if (last) enqueue({ op: 'upsert_phase', payload: { start: last.start, name: last.name } })
+      for (const p of changedPhaseRows(prev.phaseLog, next.phaseLog)) enqueue({ op: 'upsert_phase', payload: phasePayload(p) })
       enqueue({ op: 'upsert_settings', payload: settingsFrom(next) })
       break
     }
     case 'LOG_FOLDED_WEEK': {
-      // Only phaseLog changed — phase/phaseStart are untouched by design, so no settings write.
-      const last = next.phaseLog[next.phaseLog.length - 1]
-      if (last) enqueue({ op: 'upsert_phase', payload: { start: last.start, name: last.name } })
+      for (const p of changedPhaseRows(prev.phaseLog, next.phaseLog)) enqueue({ op: 'upsert_phase', payload: phasePayload(p) })
+      // phase is untouched by design; phaseStart only moves when the tag displaced the current
+      // phase's start week to next Monday.
+      if (next.phaseStart !== prev.phaseStart) enqueue({ op: 'upsert_settings', payload: settingsFrom(next) })
       break
     }
     default:
@@ -110,10 +111,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // pendingCount, so the dot says so) until a later sync sends it.
   const dispatch = useCallback(
     (action: Action) => {
-      const next = reducer(stateRef.current, action)
+      const prev = stateRef.current
+      const next = reducer(prev, action)
       stateRef.current = next
       reactDispatch(action)
-      queueSideEffects(action, next)
+      queueSideEffects(action, prev, next)
       void coordinator.drain()
     },
     [coordinator],

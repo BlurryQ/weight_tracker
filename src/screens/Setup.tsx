@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { healthConnectSupported, isCalorieAccessGranted, requestCalorieAccess, syncHealthConnect } from '../data/healthConnect'
-import { dayLabel, diffDays, fullDate, mondayOf, today as todayIso } from '../lib/dates'
+import { dayLabel, fullDate, today as todayIso } from '../lib/dates'
 import { sgn, stepWeeklyTarget, toDisplay, unitLabel } from '../lib/format'
-import { currentDir, type PhaseName } from '../lib/math'
+import { phaseWeekNumber, type PhaseName } from '../lib/math'
 import { useApp } from '../store/AppContext'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { Stepper } from '../components/ui/Stepper'
 
 // Deload is never a standing phase — it only ever makes sense as the one-week tag below, so it's
 // not in this grid. Maintain still belongs here too: a genuine maintenance block (weeks, this
-// grid) is a different thing from a single maintenance week folded into a Cut/Bulk (the tag row).
+// grid, its own band and History card) is a different thing from a single maintenance week
+// folded into whatever phase it sits in (the tag row).
 // Hints are deliberately parallel — two words each, same rough length — so the three cards wrap
 // to one line and land at the same height without needing to fix a height explicitly.
 const PHASES: { name: PhaseName; hint: string }[] = [
@@ -66,10 +67,9 @@ function DataStat({ label, value }: { label: string; value: string }) {
 
 export function Setup() {
   const { state, dispatch } = useApp()
-  const { phase, phaseStart, phaseLog, weeklyTarget, unit, entries, nutrition, pendingPhase } = state
+  const { phase, phaseStart, weeklyTarget, unit, entries, nutrition, pendingPhase } = state
   const today = todayIso()
-  const dir = currentDir(phase, phaseLog)
-  const phaseWeek = Math.floor(diffDays(mondayOf(phaseStart), today) / 7) + 1
+  const phaseWeek = phaseWeekNumber(phaseStart, today)
 
   const [calories, setCalories] = useState<'unknown' | 'connected' | 'disconnected' | 'connecting'>('unknown')
   useEffect(() => {
@@ -253,9 +253,11 @@ export function Setup() {
         </div>
 
         <div style={{ marginTop: 8, font: '500 10px/1.5 "IBM Plex Mono", monospace', color: 'var(--text-dim)' }}>
-          Week {phaseWeek} of this {phase.toLowerCase()}, started {dayLabel(phaseStart)}. Deloads and maintenance weeks
-          stay inside the {dir.toLowerCase()} on the chart. Adjust the week directly if it drifts — e.g. right after
-          picking up a phase already in progress.
+          {phaseStart > today
+            ? `This ${phase.toLowerCase()} picks up ${dayLabel(phaseStart)}, after this week's tag. `
+            : `Week ${phaseWeek} of this ${phase.toLowerCase()}, started ${dayLabel(phaseStart)}. `}
+          A tagged deload or maintenance week stays inside the current phase on the chart, never a phase of its own.
+          Adjust the week directly if it drifts — e.g. right after picking up a phase already in progress.
         </div>
       </div>
 

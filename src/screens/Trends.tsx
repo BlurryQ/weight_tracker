@@ -167,6 +167,10 @@ export function Trends() {
   // projects on converted points — the one deliberate exception to "convert only at the
   // display boundary"), so these must NOT be run through toDisplay again.
   const change = geometry.last - geometry.first
+  // Maintain's ±0.2 lb tolerance is per week, so grade the window's change by its weekly rate
+  // there; Cut/Bulk only care about the sign, which the total and the rate share.
+  const shownWeeks = Math.min(showN, weekly.length)
+  const changeForColor = dir === 'Maintain' ? change / Math.max(1, shownWeeks - 1) : change
 
   return (
     <div style={{ padding: '0 20px' }}>
@@ -219,7 +223,7 @@ export function Trends() {
           <WindowControls phaseExtra={<FitSpanLine mode={fitSpanMode} onChange={setFitSpanMode} />} />
 
           <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-            <StatCard label="Change" value={sgn(change)} color={SIGN_COLOR[signColor(toLbs(change, unit), dir)]} />
+            <StatCard label="Change" value={sgn(change)} color={SIGN_COLOR[signColor(toLbs(changeForColor, unit), dir)]} />
             <StatCard
               label="Fit slope"
               value={sgn(geometry.slope, 2) + '/wk'}

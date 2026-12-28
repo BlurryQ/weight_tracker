@@ -10,6 +10,7 @@ import {
   phaseTotal,
   signColor,
   weeklyAverages,
+  type Direction,
   type PhaseSpan,
   type SignColor,
   type WeeklyAverage,
@@ -22,6 +23,12 @@ const SIGN_COLOR: Record<SignColor, string> = {
   lime: 'var(--sign-good)',
   red: 'var(--sign-bad)',
   grey: 'var(--text-muted)',
+}
+
+const SPAN_COLOR: Record<Direction, string> = {
+  Cut: 'var(--cut)',
+  Bulk: 'var(--bulk)',
+  Maintain: 'var(--maintain)',
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -46,10 +53,11 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** One bordered card per Cut/Bulk span, wrapping its weeks. Deload/Maintain weeks fold into the
- * enclosing span here — no card of their own, since they're one-week events — but still surface
- * as their own tag on the individual collapsed WeekRow (see the caller). The header states the
- * phase and total, so the redundant per-row Cut/Bulk tag is dropped inside. */
+/** One bordered card per Cut/Bulk/Maintain span, wrapping its weeks. Week tags (Deload, a
+ * Maintain week) fold into the enclosing span here — no card of their own, since they're one-week
+ * events — but still surface as their own tag on the individual collapsed WeekRow (see the
+ * caller). The header states the phase and total, so the redundant per-row phase tag is dropped
+ * inside. */
 function PhaseCard({
   span,
   weeks,
@@ -65,9 +73,12 @@ function PhaseCard({
   unit: Unit
   children: ReactNode
 }) {
-  const color = span.dir === 'Cut' ? 'var(--cut)' : 'var(--bulk)'
+  const color = SPAN_COLOR[span.dir]
   const chronological = weeks.slice().reverse()
   const { changeLbs, avgRateLbs } = phaseTotal(chronological)
+  // Maintain's tolerance is per week, so a long hold is judged on its average rate, not on the
+  // whole span's total (Cut/Bulk only care about the sign, which the two share).
+  const totalColor = SIGN_COLOR[signColor(span.dir === 'Maintain' ? avgRateLbs : changeLbs, span.dir)]
   const first = chronological[0]
   const last = chronological[chronological.length - 1]
 
@@ -113,7 +124,7 @@ function PhaseCard({
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ font: '700 22px/1 "Barlow Condensed", sans-serif', color: SIGN_COLOR[signColor(changeLbs, span.dir)] }}>
+          <div style={{ font: '700 22px/1 "Barlow Condensed", sans-serif', color: totalColor }}>
             {sgn(toDisplay(changeLbs, unit))}
           </div>
           <div style={{ marginTop: 3, font: '500 9.5px "IBM Plex Mono", monospace', color: 'var(--text-dim)' }}>
@@ -151,7 +162,7 @@ export function History() {
     .reverse()
     .map((g) => ({ span: g.span, weeks: g.weeks.slice().reverse() }))
 
-  // The most recent Cut/Bulk span (phaseSpans' last entry) is the one still open-ended — its
+  // The most recent span (phaseSpans' last entry) is the one still open-ended — its
   // card gets the LIVE pill and an "ongoing" end date instead of its last shown week's date.
   const liveSpan = phaseSpans(phaseLog).at(-1) ?? null
 

@@ -7,6 +7,7 @@ import {
   targetIntake,
   type NutritionEntry,
 } from '../../lib/energy'
+import { sgn } from '../../lib/format'
 import { phaseSpans, type Entry, type PhaseLogEntry } from '../../lib/math'
 
 const kcal = (n: number) => Math.round(n).toLocaleString('en-US')
@@ -90,7 +91,7 @@ export function EnergyCard({ entries, nutrition, phaseLog, weeklyTargetLbs, toda
             const estForTarget = usingSmoothed ? { ...est, maintenance: primary } : est
             const target = targetIntake(primary, weeklyTargetLbs)
             const adj = intakeAdjustment(estForTarget, weeklyTargetLbs)
-            const rate = `${weeklyTargetLbs > 0 ? '+' : '−'}${Math.abs(weeklyTargetLbs).toFixed(1)} lb/wk`
+            const rate = `${sgn(weeklyTargetLbs)} lb/wk`
             const move =
               adj == null || Math.abs(adj) < 25
                 ? 'about where you are now'

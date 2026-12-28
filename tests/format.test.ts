@@ -143,3 +143,13 @@ describe('stepWeeklyTarget — Setup weekly-target stepper', () => {
     expect(stepWeeklyTarget(-2, 'kg', -1)).toBe(-2)
   })
 })
+
+describe('sgn — zero', () => {
+  it('reads ±0.0 for anything that rounds to zero, never −0.0', () => {
+    expect(sgn(0)).toBe('±0.0')
+    expect(sgn(-0.04)).toBe('±0.0')
+    expect(sgn(0, 2)).toBe('±0.00')
+    expect(sgn(-0.05)).toBe('−0.1')
+    expect(sgn(0.3)).toBe('+0.3')
+  })
+})
