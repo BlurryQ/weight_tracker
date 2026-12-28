@@ -1,7 +1,7 @@
 import { addDays, mondayOf, today as todayIso } from '../lib/dates'
 import { applyKeypadKey, toDisplay } from '../lib/format'
 import type { NutritionEntry } from '../lib/energy'
-import { dedupePhaseLog } from '../lib/math'
+import { dedupePhaseLog, isPhaseStart, type PhaseLogEntry } from '../lib/math'
 import { knownMacros } from '../lib/nutrition'
 import { normaliseProteinTarget } from '../lib/macros'
 import type {
@@ -28,8 +28,9 @@ export type Action =
   | { type: 'SET_PHASE'; phase: PhaseName }
   | { type: 'RESTART_PHASE' }
   | { type: 'SET_PHASE_WEEK'; week: number }
-  /** Deload/Maintain as a one-week event, not a phase change — appends to phaseLog only,
-   * leaves phase/phaseStart untouched. See SET_PHASE for the "this is now my real phase" path. */
+  /** Deload/Maintain as a one-week tag (kind 'week'), not a phase change — leaves phase alone, and
+   * phaseStart too unless the tag displaces the current phase's start week (see logWeekTag). See
+   * SET_PHASE for the "this is now my real phase" path. */
   | { type: 'LOG_FOLDED_WEEK'; name: 'Maintain' | 'Deload' }
   /** Staging step for a real phase change (Setup's Cut/Bulk/Maintain grid) — tapping a card no
    * longer applies SET_PHASE immediately; it stages a pending selection that COMMIT_PHASE_CHANGE
@@ -62,15 +63,62 @@ export type Action =
   | { type: 'SET_QUEUE_COUNTS'; pending: number; deadLetters: number }
   | { type: 'SET_DRAINING'; draining: boolean }
 
-function withPhaseLogAppend(phaseLog: AppState['phaseLog'], start: string, name: PhaseName) {
-  return dedupePhaseLog([...phaseLog, { start, name }])
+/** The weekly target a freshly started phase defaults to, in lbs/wk (null = leave it alone). */
+const PHASE_DEFAULT_TARGET: Record<PhaseName, number | null> = {
+  Cut: -1.0,
+  Bulk: 0.5,
+  Maintain: 0,
+  Deload: null,
+}
+
+/** Logs `name` as a phase start at `start` (one entry per ISO week, last wins, so it replaces any
+ * week tag already in that week). A phase start already sitting after `start` can only be one a
+ * week tag pushed to the following Monday (see LOG_FOLDED_WEEK); it is rewritten to the new
+ * phase too, or it would silently take over again next Monday. Rewritten rather than dropped
+ * because phase_log rows can only be upserted, never deleted. */
+function withPhaseStart(phaseLog: PhaseLogEntry[], start: string, name: PhaseName): PhaseLogEntry[] {
+  // Deload is never a standing phase; a legacy SET_PHASE('Deload') stays a week tag.
+  const kind = name === 'Deload' ? 'week' : 'phase'
+  const rewritten = phaseLog.map((p) => (p.start > start && isPhaseStart(p) ? { start: p.start, name, kind } as const : p))
+  return dedupePhaseLog([...rewritten, { start, name, kind }])
 }
 
 /** The actual "make this the real phase" transition, shared by SET_PHASE (direct, still used as
- * the underlying primitive) and COMMIT_PHASE_CHANGE (the staged path Setup's grid now uses). */
-function applyPhaseChange(state: AppState, phase: PhaseName): Pick<AppState, 'phase' | 'phaseStart' | 'phaseLog'> {
+ * the underlying primitive) and COMMIT_PHASE_CHANGE (the staged path Setup's grid now uses).
+ * A new phase also resets the weekly target to that phase's default. */
+function applyPhaseChange(
+  state: AppState,
+  phase: PhaseName,
+): Pick<AppState, 'phase' | 'phaseStart' | 'phaseLog' | 'weeklyTarget'> {
   const start = todayIso()
-  return { phase, phaseStart: start, phaseLog: withPhaseLogAppend(state.phaseLog, start, phase) }
+  return {
+    phase,
+    phaseStart: start,
+    phaseLog: withPhaseStart(state.phaseLog, start, phase),
+    weeklyTarget: PHASE_DEFAULT_TARGET[phase] ?? state.weeklyTarget,
+  }
+}
+
+/** Tags this week as a one-week Deload/Maintain. One entry per week, last wins — except a phase
+ * must never begin with a week tag: if this week holds a phase start, the tag takes the week and
+ * the phase start moves to the following Monday (and phaseStart with it, when that's the current
+ * phase). */
+function logWeekTag(state: AppState, name: 'Maintain' | 'Deload'): Pick<AppState, 'phaseLog' | 'phaseStart'> {
+  const today = todayIso()
+  const week = mondayOf(today)
+  const log = dedupePhaseLog(state.phaseLog)
+  const displaced = log.find((p) => mondayOf(p.start) === week && isPhaseStart(p))
+  const phaseLog = dedupePhaseLog([...log, { start: today, name, kind: 'week' }])
+  if (!displaced) return { phaseLog, phaseStart: state.phaseStart }
+
+  const nextMonday = addDays(week, 7)
+  // Already something next week (only ever a phase start moved there earlier): it wins.
+  if (phaseLog.some((p) => mondayOf(p.start) === nextMonday)) return { phaseLog, phaseStart: state.phaseStart }
+  const isCurrent = !log.some((p) => p.start > displaced.start && isPhaseStart(p))
+  return {
+    phaseLog: dedupePhaseLog([...phaseLog, { start: nextMonday, name: displaced.name, kind: 'phase' }]),
+    phaseStart: isCurrent ? nextMonday : state.phaseStart,
+  }
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -144,17 +192,18 @@ export function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'RESTART_PHASE': {
+      // Same phase again: the weekly target is left alone.
       const start = todayIso()
       return {
         ...state,
         phaseStart: start,
-        phaseLog: withPhaseLogAppend(state.phaseLog, start, state.phase),
+        phaseLog: withPhaseStart(state.phaseLog, start, state.phase),
       }
     }
 
     case 'SET_PHASE_WEEK': {
       // Lets the week counter be corrected directly (e.g. importing an in-progress phase)
-      // without touching phaseLog — the chart's Cut/Bulk bands and History's phase tags key off
+      // without touching phaseLog — the chart's phase bands and History's phase tags key off
       // phaseLog, not phaseStart, so this only affects the week-counter display.
       const week = Math.max(1, Math.round(action.week))
       const phaseStart = addDays(mondayOf(todayIso()), -(week - 1) * 7)
@@ -162,7 +211,7 @@ export function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'LOG_FOLDED_WEEK':
-      return { ...state, phaseLog: withPhaseLogAppend(state.phaseLog, todayIso(), action.name) }
+      return { ...state, ...logWeekTag(state, action.name) }
 
     case 'STAGE_PHASE': {
       // Tapping the already-committed phase no-ops (clears any stray staging rather than
@@ -182,7 +231,12 @@ export function reducer(state: AppState, action: Action): AppState {
         pendingPhase: null,
         // Stash exactly enough of the pre-change state for UNDO_PHASE_CHANGE to restore it —
         // the undo toast's window is how long this stays available (CLEAR_TOAST drops it too).
-        phaseUndo: { phase: state.phase, phaseStart: state.phaseStart, phaseLog: state.phaseLog },
+        phaseUndo: {
+          phase: state.phase,
+          phaseStart: state.phaseStart,
+          phaseLog: state.phaseLog,
+          weeklyTarget: state.weeklyTarget,
+        },
       }
     }
 
@@ -193,6 +247,7 @@ export function reducer(state: AppState, action: Action): AppState {
         phase: state.phaseUndo.phase,
         phaseStart: state.phaseUndo.phaseStart,
         phaseLog: state.phaseUndo.phaseLog,
+        weeklyTarget: state.phaseUndo.weeklyTarget,
         phaseUndo: null,
         toast: null,
       }

@@ -1,5 +1,5 @@
 import { mondayOf } from '../lib/dates'
-import { dedupePhaseLog } from '../lib/math'
+import { dedupePhaseLog, phasePayload } from '../lib/math'
 import { knownMacros } from '../lib/nutrition'
 import type { PersistedState } from '../store/types'
 import type { RemoteSnapshot } from './api'
@@ -68,10 +68,16 @@ export function mergeRemote(local: PersistedState, remote: RemoteSnapshot, queue
         })
         nutritionPending.add(q.payload.date)
         break
-      case 'upsert_phase':
-        phases.set(mondayOf(q.payload.start), { start: q.payload.start, name: q.payload.name })
-        phasePending.add(mondayOf(q.payload.start))
+      case 'upsert_phase': {
+        // An op from an older build has no kind; the server keeps the row's stored kind then
+        // (see upsertPhaseLogEntry), so do the same here when it's the same row.
+        const key = mondayOf(q.payload.start)
+        const existing = phases.get(key)
+        const kind = q.payload.kind ?? (existing?.start === q.payload.start ? existing.kind : undefined)
+        phases.set(key, { start: q.payload.start, name: q.payload.name, ...(kind ? { kind } : {}) })
+        phasePending.add(key)
         break
+      }
       case 'upsert_settings':
         pendingSettings = q.payload
         break
@@ -98,7 +104,7 @@ export function mergeRemote(local: PersistedState, remote: RemoteSnapshot, queue
     const key = mondayOf(p.start)
     if (remotePhaseMondays.has(key) || phasePending.has(key)) continue
     phases.set(key, p)
-    enqueue.push({ op: 'upsert_phase', payload: { start: p.start, name: p.name } })
+    enqueue.push({ op: 'upsert_phase', payload: phasePayload(p) })
   }
 
   const byDate = <T extends { date: string }>(m: Map<string, T>) =>

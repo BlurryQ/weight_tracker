@@ -1,4 +1,4 @@
-import type { PhaseName } from '../lib/math'
+import type { PhaseKind, PhaseName } from '../lib/math'
 import type { Macros, MealTotals } from '../lib/nutrition'
 import type { SolveMode, TrendWindow, TrendWindowMode, Unit } from '../store/types'
 
@@ -25,7 +25,9 @@ export type NewQueueOp =
   | { op: 'upsert_nutrition'; payload: { date: string; kcal: number } & Macros }
   /** All four meal rows for one date (meal_nutrition). Write-only: never pulled back or merged. */
   | { op: 'upsert_meal_nutrition'; payload: { date: string; meals: MealTotals[] } }
-  | { op: 'upsert_phase'; payload: { start: string; name: PhaseName } }
+  // kind is optional only because ops queued by older builds lack it; an op without it leaves the
+  // stored kind alone (new rows get the column's 'week' default).
+  | { op: 'upsert_phase'; payload: { start: string; name: PhaseName; kind?: PhaseKind } }
   | { op: 'upsert_settings'; payload: SettingsPayload }
 
 export type QueueOp = NewQueueOp & { ts: number; attempts?: number; lastError?: string }

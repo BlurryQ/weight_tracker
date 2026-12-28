@@ -257,6 +257,22 @@ describe('phase per week (via phaseAt)', () => {
     expect(weekPhases(['2026-08-17', '2026-10-12', '2026-10-19'], withDeload)).toEqual([null, 'Deload', 'Cut'])
   })
 
+  it('every week of a Maintain phase reads Maintain, and it runs as one label', () => {
+    const withPhase: PhaseLogEntry[] = [
+      { start: '2026-08-24', name: 'Cut', kind: 'week' }, // migrated row: still the Cut phase
+      { start: '2026-11-30', name: 'Maintain', kind: 'phase' },
+      { start: '2026-12-14', name: 'Deload', kind: 'week' },
+    ]
+    const phases = weekPhases(['2026-11-23', '2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'], withPhase)
+    expect(phases).toEqual(['Cut', 'Maintain', 'Maintain', 'Deload', 'Maintain'])
+    expect(phaseRuns(phases).map((r) => [r.name, r.length])).toEqual([
+      ['Cut', 1],
+      ['Maintain', 2],
+      ['Deload', 1],
+      ['Maintain', 1],
+    ])
+  })
+
   it('groups runs of identical phases for the labels', () => {
     expect(phaseRuns(['Cut', 'Cut', 'Maintain', 'Cut', null, null])).toEqual([
       { name: 'Cut', start: 0, length: 2 },

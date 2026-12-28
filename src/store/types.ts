@@ -82,9 +82,9 @@ export interface UiState {
   /** A phase tapped on Setup's grid but not yet committed — STAGE_PHASE sets this,
    * COMMIT_PHASE_CHANGE applies it. Lets a mistap be caught before it starts a real phase. */
   pendingPhase: PhaseName | null
-  /** The phase/phaseStart/phaseLog a COMMIT_PHASE_CHANGE just replaced, kept just long enough
-   * for UNDO_PHASE_CHANGE to restore it (cleared together with the toast that offers it). */
-  phaseUndo: { phase: PhaseName; phaseStart: string; phaseLog: PhaseLogEntry[] } | null
+  /** The phase/phaseStart/phaseLog/weeklyTarget a COMMIT_PHASE_CHANGE just replaced, kept just
+   * long enough for UNDO_PHASE_CHANGE to restore it (cleared together with the toast that offers it). */
+  phaseUndo: { phase: PhaseName; phaseStart: string; phaseLog: PhaseLogEntry[]; weeklyTarget: number } | null
   /** Trends' Weight/Energy mode — global (not component) state because Home's Energy card needs
    * to set it from outside when it navigates to Trends. Local-only: deliberately not in
    * PersistedState/PERSISTED_KEYS, same "don't sync this" call already made for the PHASE
@@ -118,7 +118,7 @@ export function initialState(): AppState {
     nutrition: [],
     phase: 'Cut',
     phaseStart: today,
-    phaseLog: [{ start: today, name: 'Cut' }],
+    phaseLog: [{ start: today, name: 'Cut', kind: 'phase' }],
     weeklyTarget: -1.0,
     unit: 'lb',
     trendWindow: 26,

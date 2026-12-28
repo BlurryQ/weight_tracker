@@ -23,7 +23,7 @@ async function applyOp(op: QueueOp): Promise<void> {
     case 'upsert_meal_nutrition':
       return upsertMealNutrition(op.payload)
     case 'upsert_phase':
-      return upsertPhaseLogEntry(op.payload.start, op.payload.name)
+      return upsertPhaseLogEntry(op.payload.start, op.payload.name, op.payload.kind)
     case 'upsert_settings':
       return upsertSettings(op.payload)
   }

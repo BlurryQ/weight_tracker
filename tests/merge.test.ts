@@ -164,8 +164,44 @@ describe('mergeRemote — phaseLog', () => {
       { start: '2026-08-03', name: 'Deload' },
     ])
     expect(r.enqueue.filter((o) => o.op === 'upsert_phase')).toEqual([
-      { op: 'upsert_phase', payload: { start: '2026-08-03', name: 'Deload' } },
+      { op: 'upsert_phase', payload: { start: '2026-08-03', name: 'Deload', kind: 'week' } },
     ])
+  })
+
+  it('preserves kind through a round-trip: remote rows, pending ops and local-only uploads', () => {
+    const r = mergeRemote(
+      local({
+        phaseLog: [
+          { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+          { start: '2026-08-03', name: 'Maintain', kind: 'phase' }, // local-only
+        ],
+      }),
+      remote({
+        phaseLog: [
+          { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+          { start: '2026-06-15', name: 'Maintain', kind: 'week' },
+        ],
+      }),
+      [op({ op: 'upsert_phase', payload: { start: '2026-07-06', name: 'Maintain', kind: 'phase' } })],
+    )
+    expect(r.state.phaseLog).toEqual([
+      { start: '2026-06-01', name: 'Maintain', kind: 'phase' },
+      { start: '2026-06-15', name: 'Maintain', kind: 'week' },
+      { start: '2026-07-06', name: 'Maintain', kind: 'phase' },
+      { start: '2026-08-03', name: 'Maintain', kind: 'phase' },
+    ])
+    expect(r.enqueue.filter((o) => o.op === 'upsert_phase')).toEqual([
+      { op: 'upsert_phase', payload: { start: '2026-08-03', name: 'Maintain', kind: 'phase' } },
+    ])
+  })
+
+  it('a pending op from an older build (no kind) keeps the stored kind of the same row', () => {
+    const r = mergeRemote(
+      local({ phaseLog: [] }),
+      remote({ phaseLog: [{ start: '2026-06-01', name: 'Maintain', kind: 'phase' }] }),
+      [op({ op: 'upsert_phase', payload: { start: '2026-06-01', name: 'Maintain' } })],
+    )
+    expect(r.state.phaseLog).toEqual([{ start: '2026-06-01', name: 'Maintain', kind: 'phase' }])
   })
 
   it('does not enqueue a local-only phase that already has a pending upsert', () => {

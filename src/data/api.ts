@@ -88,9 +88,17 @@ export async function upsertMealNutrition(day: MealDay): Promise<void> {
   if (error) fail(error, status)
 }
 
-export async function upsertPhaseLogEntry(start: string, name: PhaseLogEntry['name']): Promise<void> {
+/** `kind` is left out for an op queued by an older build, so replaying it can't change a row's kind
+ * (a brand-new row then gets the column's 'week' default — which is what such a build meant). */
+export async function upsertPhaseLogEntry(
+  start: string,
+  name: PhaseLogEntry['name'],
+  kind?: PhaseLogEntry['kind'],
+): Promise<void> {
   if (!supabaseConfigured) return
-  const { error, status } = await supabase.from('phase_log').upsert({ start, name }, { onConflict: 'user_id,start' })
+  const { error, status } = await supabase
+    .from('phase_log')
+    .upsert({ start, name, ...(kind === undefined ? {} : { kind }) }, { onConflict: 'user_id,start' })
   if (error) fail(error, status)
 }
 
@@ -135,7 +143,11 @@ export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapsh
       'date, kcal, carbs_g, protein_g, fat_g',
       'date',
     ),
-    fetchAllRows<{ start: string; name: PhaseLogEntry['name'] }>('phase_log', 'start, name', 'start'),
+    fetchAllRows<{ start: string; name: PhaseLogEntry['name']; kind: PhaseLogEntry['kind'] | null }>(
+      'phase_log',
+      'start, name, kind',
+      'start',
+    ),
     supabase.from('settings').select('*').maybeSingle(),
   ])
   if (settingsRes.error) throw settingsRes.error
@@ -167,7 +179,7 @@ export async function fetchAll(): Promise<{ userId: string; remote: RemoteSnapsh
       proteinG: r.protein_g == null ? null : Number(r.protein_g),
       fatG: r.fat_g == null ? null : Number(r.fat_g),
     })),
-    phaseLog: phaseLogRows.map((r) => ({ start: r.start, name: r.name })),
+    phaseLog: phaseLogRows.map((r) => ({ start: r.start, name: r.name, kind: r.kind === 'phase' ? 'phase' : 'week' })),
     settings,
   }
   return { userId: session.user.id, remote }
