@@ -12,6 +12,8 @@ export interface SettingsPayload {
   solveMode: SolveMode
   targetLbs: number
   targetWeeks: number
+  /** Optional only because ops queued by older builds lack it; settingsFrom always sets it. */
+  proteinTargetPerLb?: number
 }
 
 /** What callers enqueue; `ts` is stamped on write, and attempts/lastError track permanent failures. */

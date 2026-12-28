@@ -16,6 +16,7 @@ export function settingsFrom(state: PersistedState): SettingsPayload {
     solveMode: state.solveMode,
     targetLbs: state.targetLbs,
     targetWeeks: state.targetWeeks,
+    proteinTargetPerLb: state.proteinTargetPerLb,
   }
 }
 

@@ -11,6 +11,7 @@ import { initialState, type AppState } from './types'
 
 const SETTINGS_ACTION_TYPES = new Set<Action['type']>([
   'SET_WEEKLY_TARGET',
+  'SET_PROTEIN_TARGET',
   'SET_UNIT',
   'SET_TREND_WINDOW',
   'SET_TREND_WINDOW_MODE',

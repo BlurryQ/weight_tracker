@@ -77,6 +77,16 @@
   --sign-good: oklch(0.8 0.15 138);
   --sign-bad: oklch(0.68 0.16 25);
 
+  /* Macros (Lab) — deliberately off the phase palette: Cut = cyan = accent,
+     so protein/carbs/fat must never read as a phase. Bar fills, then the
+     slightly lighter text versions used for the averages row. */
+  --macro-protein: #6fd08c;
+  --macro-carbs: #a39a8a;
+  --macro-fat: #f2b84b;
+  --macro-protein-text: #6fd08c;
+  --macro-carbs-text: #c9c1b2;
+  --macro-fat-text: #f2b84b;
+
   /* Chart phase bands — drawn behind the accent data line. Cut band is
      fixed per the design brief; Bulk band re-derives from --bulk now
      that it's magenta. */

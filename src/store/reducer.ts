@@ -3,6 +3,7 @@ import { applyKeypadKey, toDisplay } from '../lib/format'
 import type { NutritionEntry } from '../lib/energy'
 import { dedupePhaseLog } from '../lib/math'
 import { knownMacros } from '../lib/nutrition'
+import { normaliseProteinTarget } from '../lib/macros'
 import type {
   AppState,
   PersistedState,
@@ -37,6 +38,8 @@ export type Action =
   | { type: 'COMMIT_PHASE_CHANGE' }
   | { type: 'UNDO_PHASE_CHANGE' }
   | { type: 'SET_WEEKLY_TARGET'; value: number }
+  /** g per lb; clamped to the floor/DB cap on the way in. */
+  | { type: 'SET_PROTEIN_TARGET'; value: number }
   | { type: 'SET_UNIT'; unit: Unit }
   | { type: 'SET_TREND_WINDOW'; window: TrendWindow }
   | { type: 'SET_TREND_WINDOW_MODE'; mode: TrendWindowMode }
@@ -197,6 +200,9 @@ export function reducer(state: AppState, action: Action): AppState {
 
     case 'SET_WEEKLY_TARGET':
       return { ...state, weeklyTarget: action.value }
+
+    case 'SET_PROTEIN_TARGET':
+      return { ...state, proteinTargetPerLb: normaliseProteinTarget(action.value) }
 
     case 'SET_UNIT':
       return { ...state, unit: action.unit }

@@ -6,7 +6,6 @@ import {
   currentDir,
   fitQualityLabel,
   foldedWeeks,
-  hasFoldedWeek,
   phaseAnchoredShowN,
   phaseSpans,
   projectionWeeks,
@@ -14,17 +13,16 @@ import {
   solveByDate,
   solveByWeight,
   weeklyAverages,
-  type PhaseAnchorMode,
   type SignColor,
 } from '../lib/math'
 import { useState } from 'react'
 import { useApp } from '../store/AppContext'
-import type { TrendWindow } from '../store/types'
 import { WeightChart } from '../components/chart/WeightChart'
 import { ReachCard } from '../components/entry/ReachCard'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { CurrentWindowModule } from './trends/CurrentWindowModule'
 import { MaintenanceTrendModule } from './trends/MaintenanceTrendModule'
+import { WindowControls } from './trends/windowControls'
 
 const SIGN_COLOR: Record<SignColor, string> = {
   lime: 'var(--sign-good)', // +/- deltas stay green/red, independent of the accent hue
@@ -37,21 +35,6 @@ const VIEW_OPTIONS: { value: 'weight' | 'energy'; label: string }[] = [
   { value: 'energy', label: 'Energy' },
 ]
 
-const WINDOW_OPTIONS: { value: TrendWindow | 'phase'; label: string }[] = [
-  { value: 8, label: '8W' },
-  { value: 13, label: '3M' },
-  { value: 26, label: '6M' },
-  { value: 52, label: '1Y' },
-  { value: 99, label: 'ALLTIME' },
-  { value: 'phase', label: 'PHASE' },
-]
-
-const ANCHOR_LABELS: Record<PhaseAnchorMode, string> = {
-  phaseStart: 'this phase',
-  lastDeload: 'last deload',
-  lastMaintain: 'last maintain',
-}
-
 /** PHASE mode's fit-span choice: 'recent' keeps the fit capped at 13 trailing weeks so it
  * reflects current pace; 'wholePhase' fits every displayed (i.e. current-phase) point instead —
  * see the fitK computation in Trends() for exactly how each maps to a fit length. Local UI state
@@ -63,8 +46,8 @@ const FIT_SPAN_LABELS: Record<FitSpanMode, string> = {
   wholePhase: 'whole phase',
 }
 
-/** A thin single-line fit-span picker — same visual pattern as PhaseAnchorLine, appears only
- * alongside it in PHASE mode. Lets the fit line switch between the capped-at-13-week "recent"
+/** A thin single-line fit-span picker — same visual pattern as PhaseAnchorLine (shared, in
+ * trends/windowControls), appears only alongside it in PHASE mode. Lets the fit line switch between the capped-at-13-week "recent"
  * rate (the default, matching every other window chip's intent) and an uncapped fit over the
  * entire current phase. */
 function FitSpanLine({ mode, onChange }: { mode: FitSpanMode; onChange: (mode: FitSpanMode) => void }) {
@@ -87,43 +70,6 @@ function FitSpanLine({ mode, onChange }: { mode: FitSpanMode; onChange: (mode: F
             {FIT_SPAN_LABELS[m]}
           </button>
           {i < modes.length - 1 && <span style={{ color: 'var(--text-dim)' }}>·</span>}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** A thin single-line anchor picker — appears only while PHASE is the active window segment.
- * Unavailable anchors (no Deload/Maintain week logged yet) are hidden outright rather than shown
- * disabled, so the line never reserves space for a toggle that can't do anything. */
-function PhaseAnchorLine({
-  mode,
-  onChange,
-  available,
-}: {
-  mode: PhaseAnchorMode
-  onChange: (mode: PhaseAnchorMode) => void
-  available: Record<PhaseAnchorMode, boolean>
-}) {
-  const anchors = (['phaseStart', 'lastDeload', 'lastMaintain'] as const).filter((a) => available[a])
-
-  return (
-    <div style={{ marginTop: 8, display: 'flex', alignItems: 'baseline', gap: 5, lineHeight: '18px', whiteSpace: 'nowrap' }}>
-      <span style={{ font: '500 10px "IBM Plex Mono", monospace', color: 'var(--text-dim)' }}>anchored:</span>
-      {anchors.map((a, i) => (
-        <span key={a} style={{ display: 'inline-flex', alignItems: 'baseline', gap: 5 }}>
-          <button
-            type="button"
-            onClick={() => onChange(a)}
-            style={{
-              cursor: 'pointer',
-              font: mode === a ? '700 10px "IBM Plex Mono", monospace' : '500 10px "IBM Plex Mono", monospace',
-              color: mode === a ? 'var(--accent)' : 'var(--text-dim)',
-            }}
-          >
-            {ANCHOR_LABELS[a]}
-          </button>
-          {i < anchors.length - 1 && <span style={{ color: 'var(--text-dim)' }}>·</span>}
         </span>
       ))}
     </div>
@@ -214,12 +160,6 @@ export function Trends() {
     state.weeklyTarget,
   )
 
-  const anchorAvailable: Record<PhaseAnchorMode, boolean> = {
-    phaseStart: true,
-    lastDeload: hasFoldedWeek(phaseLog, 'Deload'),
-    lastMaintain: hasFoldedWeek(phaseLog, 'Maintain'),
-  }
-
   // completionRatio already clamps to the first-ever entry, so a big sentinel safely means "all".
   const completion = completionRatio(entries, trendWindowMode === 'weeks' && trendWindow === 99 ? 9999 : showN, today)
 
@@ -276,48 +216,7 @@ export function Trends() {
             <WeightChart geometry={geometry} W={316} H={184} gutter={32} variant="trends" />
           </div>
 
-          <div style={{ marginTop: 20 }}>
-            <span
-              style={{
-                font: '600 9.5px/1 "Barlow Condensed", sans-serif',
-                letterSpacing: '0.2em',
-                textTransform: 'uppercase',
-                color: 'var(--text-dim)',
-              }}
-            >
-              Window
-            </span>
-          </div>
-
-          <div style={{ marginTop: 8 }}>
-            <SegmentedControl
-              size="lg"
-              value={trendWindowMode === 'weeks' ? trendWindow : 'phase'}
-              onChange={(picked) => {
-                if (picked === 'phase') {
-                  // Clicking PHASE while it's already the active segment leaves whichever anchor
-                  // was picked alone — only a fresh weeks -> phase transition needs a default.
-                  if (trendWindowMode === 'weeks') dispatch({ type: 'SET_TREND_WINDOW_MODE', mode: 'phaseStart' })
-                } else {
-                  dispatch({ type: 'SET_TREND_WINDOW_MODE', mode: 'weeks' })
-                  dispatch({ type: 'SET_TREND_WINDOW', window: picked })
-                }
-              }}
-              options={WINDOW_OPTIONS}
-            />
-          </div>
-
-          {/* Both collapse away entirely (no reserved space) outside PHASE mode. */}
-          {trendWindowMode !== 'weeks' && (
-            <>
-              <PhaseAnchorLine
-                mode={trendWindowMode}
-                onChange={(mode) => dispatch({ type: 'SET_TREND_WINDOW_MODE', mode })}
-                available={anchorAvailable}
-              />
-              <FitSpanLine mode={fitSpanMode} onChange={setFitSpanMode} />
-            </>
-          )}
+          <WindowControls phaseExtra={<FitSpanLine mode={fitSpanMode} onChange={setFitSpanMode} />} />
 
           <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
             <StatCard label="Change" value={sgn(change)} color={SIGN_COLOR[signColor(toLbs(change, unit), dir)]} />

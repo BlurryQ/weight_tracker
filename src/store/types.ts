@@ -43,6 +43,9 @@ export interface PersistedState {
   solveMode: SolveMode
   targetLbs: number
   targetWeeks: number
+  /** Protein target for the Lab's Macros page, always stored in g per lb (shown in g/kg when
+   * unit is kg). Floor 0.70, DB sanity cap 3.0 — see normaliseProteinTarget in lib/macros. */
+  proteinTargetPerLb: number
 }
 
 /** UI-only state — never persisted, never synced. */
@@ -105,6 +108,7 @@ export const PERSISTED_KEYS: (keyof PersistedState)[] = [
   'solveMode',
   'targetLbs',
   'targetWeeks',
+  'proteinTargetPerLb',
 ]
 
 export function initialState(): AppState {
@@ -122,6 +126,7 @@ export function initialState(): AppState {
     solveMode: 'weight',
     targetLbs: 175,
     targetWeeks: 6,
+    proteinTargetPerLb: 1.0,
     screen: 'today',
     sheet: null,
     keypadValue: '',
