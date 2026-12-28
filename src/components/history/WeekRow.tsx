@@ -82,10 +82,11 @@ export function WeekRow({
         >
           {formatKcal(weekKcal)}
         </span>
-        {/* The enclosing PhaseCard's header already states Cut/Bulk, so a folded one-week
-            Deload/Maintain event is the only thing worth tagging on the row itself — neutral,
-            same as Setup's own Deload/Maintain treatment, since a hold isn't a direction. */}
-        {(phase.raw === 'Deload' || phase.raw === 'Maintain') && (
+        {/* The enclosing PhaseCard's header already states the phase, so a one-week tag
+            (Deload, a Maintain week) is the only thing worth tagging on the row itself —
+            neutral, same as Setup's own week-tag pills, since a one-week hold isn't a direction.
+            Every week of a Maintain *phase* reads Maintain too, but that's the card's job. */}
+        {phase.weekTag && (
           <span
             style={{
               font: '600 8.5px/1 "Barlow Condensed", sans-serif',
@@ -94,7 +95,7 @@ export function WeekRow({
               color: 'var(--tag-neutral)',
             }}
           >
-            {phase.raw}
+            {phase.weekTag}
           </span>
         )}
         <span style={{ flex: 1, textAlign: 'right', font: '500 11.5px "IBM Plex Mono", monospace', color: hasPrev ? SIGN_COLOR[signColorOf(deltaLbs ?? 0)] : 'var(--text-muted)' }}>

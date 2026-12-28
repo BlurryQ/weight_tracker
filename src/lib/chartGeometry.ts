@@ -1,5 +1,5 @@
 import { addDays } from './dates'
-import { leastSquaresFit, type PhaseSpan, type WeeklyAverage } from './math'
+import { leastSquaresFit, type Direction, type PhaseSpan, type WeeklyAverage } from './math'
 
 export interface ChartConfig {
   W: number
@@ -22,7 +22,7 @@ export interface GridLine {
 export interface Band {
   x: number
   width: number
-  cut: boolean
+  dir: Direction
   label: string
 }
 
@@ -41,7 +41,7 @@ export interface ChartGeometry {
   proj: string
   grid: GridLine[]
   bands: Band[]
-  /** X positions of Deload/Maintain weeks — thin markers drawn over a band, not a band edge. */
+  /** X positions of week-tagged weeks — thin markers drawn over a band, not a band edge. */
   markers: number[]
   /** Faint reference projection at the weekly target rate, anchored at the same point as `proj`
    * — "if this continues" (`proj`) vs. "if you'd been exactly on target" (`targetProj`), so the
@@ -187,16 +187,16 @@ export function buildChartGeometry(
     bands.push({
       x: x1,
       width: x2 - x1,
-      cut: s.dir === 'Cut',
+      dir: s.dir,
       label: x2 - x1 > 46 ? s.dir : '',
     })
   })
 
   const lastMonday = show[n - 1].monday
 
-  // Deload/Maintain markers: a thin line at the week's x position, distinct from band edges —
-  // these never move a band boundary, they just flag a week inside a Cut/Bulk band that should
-  // read level rather than trending.
+  // Week-tag markers: a thin line at the week's x position, distinct from band edges — these
+  // never move a band boundary, they just flag a week inside a band that should read level
+  // rather than trending.
   const markers = [...new Set(markerWeeks)]
     .map((m) => show.findIndex((w) => w.monday === m))
     .filter((i) => i !== -1)

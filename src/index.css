@@ -96,13 +96,19 @@
   --band-bulk-fill: oklch(0.72 0.17 350 / 0.1);
   --band-bulk-edge: oklch(0.72 0.17 350 / 0.34);
   --band-bulk-label: color-mix(in oklch, var(--bulk), var(--text-dim) 22%);
+  --band-maintain-fill: oklch(0.74 0.05 250 / 0.08);
+  --band-maintain-edge: oklch(0.74 0.05 250 / 0.3);
+  --band-maintain-label: color-mix(in oklch, var(--maintain), var(--text-dim) 30%);
   --band-marker: rgba(255, 255, 255, 0.35); /* phase-change divider */
 
   /* Phase tags (History rows, Setup). Cut/Bulk carry phase colour;
-     Deload/Maintain read neutral — a hold isn't a direction. --tag-neutral
-     is --text-muted nudged lighter so it still reads as a pill label. */
+     Deload/Maintain week tags read neutral — a one-week hold isn't a
+     direction (a Maintain *phase* gets --maintain via its band/card).
+     --tag-neutral is --text-muted nudged lighter so it still reads as a
+     pill label. */
   --phase-tag-cut: color-mix(in oklch, var(--cut), var(--text-dim) 28%);
   --phase-tag-bulk: var(--bulk);
+  --phase-tag-maintain: var(--maintain);
   --tag-neutral: color-mix(in oklch, var(--text-muted), var(--text-primary) 20%);
 
   /* Trends weekly-change bars: on-pace vs off-pace. Amber for "against"

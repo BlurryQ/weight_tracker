@@ -85,7 +85,7 @@ describe('buildChartGeometry', () => {
 
   it('produces one Cut and one Bulk band for the demo phase log, in chronological order', () => {
     const geo = buildChartGeometry(weekly, phaseSpans(PHASE_LOG), TODAY_CFG)
-    expect(geo.bands.map((b) => b.cut)).toEqual([false, true]) // Bulk then Cut
+    expect(geo.bands.map((b) => b.dir)).toEqual(['Bulk', 'Cut'])
     // Both bands span a meaningful chunk of the 26-week window, so both should carry a label.
     expect(geo.bands.every((b) => b.label !== '')).toBe(true)
   })
@@ -119,9 +119,28 @@ describe('buildChartGeometry', () => {
     const geo = buildChartGeometry(weekly, phaseSpans(PHASE_LOG), TODAY_CFG, undefined, ['2026-07-27'])
     expect(geo.markers).toHaveLength(1)
     // The marker sits strictly inside the Cut band (04-20 -> end), not on a band boundary.
-    const cutBand = geo.bands.find((b) => b.cut)!
+    const cutBand = geo.bands.find((b) => b.dir === 'Cut')!
     expect(geo.markers[0]).toBeGreaterThan(cutBand.x)
     expect(geo.markers[0]).toBeLessThan(cutBand.x + cutBand.width)
+  })
+
+  it('a Maintain phase gets its own band; a Maintain week tag only a marker', () => {
+    const log: PhaseLogEntry[] = [
+      { start: '2026-04-20', name: 'Cut', kind: 'week' }, // migrated legacy row: still a span
+      { start: '2026-06-08', name: 'Maintain', kind: 'week' }, // a tagged week inside the Cut
+      { start: '2026-07-06', name: 'Maintain', kind: 'phase' },
+    ]
+    const geo = buildChartGeometry(weekly, phaseSpans(log), TODAY_CFG, undefined, ['2026-06-08'])
+    expect(geo.bands.map((b) => b.dir)).toEqual(['Cut', 'Maintain'])
+    expect(geo.bands[1].label).toBe('Maintain')
+    expect(geo.markers).toHaveLength(1)
+    expect(geo.markers[0]).toBeLessThan(geo.bands[1].x)
+  })
+
+  it('draws a flat target line for a 0 lb/wk (Maintain) target', () => {
+    const geo = buildChartGeometry(weekly, [], TODAY_CFG, undefined, [], 0)
+    expect(geo.targetProjVal).toBeCloseTo(geo.last, 6)
+    expect(geo.targetProj).not.toBe('')
   })
 
   it('ignores marker weeks that fall outside the shown window', () => {

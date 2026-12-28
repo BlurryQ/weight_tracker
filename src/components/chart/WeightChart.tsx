@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import type { ChartGeometry } from '../../lib/chartGeometry'
+import type { Direction } from '../../lib/math'
 
 interface WeightChartProps {
   geometry: ChartGeometry
@@ -9,12 +10,10 @@ interface WeightChartProps {
   variant: 'today' | 'trends'
 }
 
-const CUT_FILL = 'var(--band-cut-fill)'
-const CUT_EDGE = 'var(--band-cut-edge)'
-const CUT_LABEL = 'var(--band-cut-label)'
-const BULK_FILL = 'var(--band-bulk-fill)'
-const BULK_EDGE = 'var(--band-bulk-edge)'
-const BULK_LABEL = 'var(--band-bulk-label)'
+const BAND_TOKEN: Record<Direction, string> = { Cut: 'cut', Bulk: 'bulk', Maintain: 'maintain' }
+const bandFill = (dir: Direction) => `var(--band-${BAND_TOKEN[dir]}-fill)`
+const bandEdge = (dir: Direction) => `var(--band-${BAND_TOKEN[dir]}-edge)`
+const bandLabel = (dir: Direction) => `var(--band-${BAND_TOKEN[dir]}-label)`
 
 /** Renders the weekly-average chart shared by Today (compact) and Trends (full). Geometry
  * comes from lib/chartGeometry.ts — this component only draws it, back to front: bands,
@@ -38,7 +37,7 @@ export function WeightChart({ geometry: g, W, H, gutter, variant }: WeightChartP
             font: '600 8.5px/1 "Barlow Condensed", sans-serif',
             letterSpacing: '0.14em',
             textTransform: 'uppercase',
-            color: b.cut ? CUT_LABEL : BULK_LABEL,
+            color: bandLabel(b.dir),
             whiteSpace: 'nowrap',
           }}
         >
@@ -93,7 +92,7 @@ export function WeightChart({ geometry: g, W, H, gutter, variant }: WeightChartP
             y={0}
             width={b.width}
             height={H}
-            fill={b.cut ? CUT_FILL : BULK_FILL}
+            fill={bandFill(b.dir)}
           />
         ))}
         {g.bands.map((b, i) => (
@@ -103,7 +102,7 @@ export function WeightChart({ geometry: g, W, H, gutter, variant }: WeightChartP
             x2={b.x}
             y1={0}
             y2={H}
-            stroke={b.cut ? CUT_EDGE : BULK_EDGE}
+            stroke={bandEdge(b.dir)}
             strokeWidth={1}
           />
         ))}

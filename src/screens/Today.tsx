@@ -1,6 +1,6 @@
-import { diffDays, mondayOf, shortDate, today as todayIso } from '../lib/dates'
+import { shortDate, today as todayIso } from '../lib/dates'
 import { formatWeight, sgn, toDisplay, unitLabel } from '../lib/format'
-import { avg, currentDir, currentStreak, fitSlope, lastCompletedWeek, signColor, weeklyAverages } from '../lib/math'
+import { avg, currentDir, currentStreak, fitSlope, lastCompletedWeek, phaseWeekNumber, signColor, weeklyAverages } from '../lib/math'
 import { useApp } from '../store/AppContext'
 import { Chip } from '../components/ui/Chip'
 import { RateBar } from './today/RateBar'
@@ -12,8 +12,7 @@ import { SyncDot } from './today/SyncDot'
 const SIGN_COLOR = { lime: 'var(--sign-good)', red: 'var(--sign-bad)', grey: 'var(--text-muted)' } as const
 
 // The phase chip reads the live --accent (cross-fades with everything else on a phase change),
-// not the Cut/Bulk chart-direction tokens — a genuine standing Maintain phase should chip steel,
-// not whichever Cut/Bulk band it folds into on the chart.
+// not the fixed per-phase band tokens, so it always matches the rest of the themed UI.
 const CHIP_COLORS = {
   bg: 'color-mix(in oklch, var(--accent) 13%, transparent)',
   border: 'color-mix(in oklch, var(--accent) 30%, transparent)',
@@ -69,7 +68,7 @@ export function Today() {
   const dir = currentDir(phase, phaseLog)
   const lastWeek = lastCompletedWeek(weekly, today)
 
-  const phaseWeek = Math.floor(diffDays(mondayOf(phaseStart), today) / 7) + 1
+  const phaseWeek = phaseWeekNumber(phaseStart, today)
   const streak = currentStreak(entries, today)
 
   return (
