@@ -243,6 +243,7 @@ export interface ReachContext {
 }
 
 export type ReachByWeightResult =
+  | { kind: 'atTarget' }
   | { kind: 'flat' }
   | { kind: 'unreachable'; slopeLbs: number }
   | { kind: 'reachable'; weeks: number; date: string; roundedWeeks: number }
@@ -259,7 +260,13 @@ function dateAtWeeks(lastMonday: string, weeks: number): string {
   return addDays(lastMonday, Math.round(weeks * 7))
 }
 
+/** Within this many lbs of the target weight you're already there — typical during a Maintain
+ * phase with the target set to the weight being held. Without it a target a hair away read as
+ * "Not on this trend … moving away" (weeks under 0.2) or a far-off date on a near-flat slope. */
+export const AT_TARGET_LBS = 0.25
+
 export function solveByWeight(ctx: ReachContext, targetLbs: number): ReachByWeightResult {
+  if (Math.abs(targetLbs - ctx.current) < AT_TARGET_LBS) return { kind: 'atTarget' }
   const flat = Math.abs(ctx.slopeLbs) < FLAT_THRESHOLD
   if (flat) return { kind: 'flat' }
   const weeks = (targetLbs - ctx.current) / ctx.slopeLbs

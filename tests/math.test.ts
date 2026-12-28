@@ -245,6 +245,21 @@ describe('signColor', () => {
   })
 })
 
+describe('Reach solver — at target', () => {
+  const ctx = { current: 180, slopeLbs: 0.1, lastMonday: '2026-08-24' }
+  it('is atTarget when the target is within a quarter-pound of the latest weekly average', () => {
+    expect(solveByWeight(ctx, 180).kind).toBe('atTarget')
+    expect(solveByWeight({ ...ctx, slopeLbs: 0 }, 180.2).kind).toBe('atTarget')
+    expect(solveByWeight({ ...ctx, slopeLbs: -0.5 }, 179.9).kind).toBe('atTarget')
+  })
+
+  it('still solves (or reports unreachable) a target further away, and survives a 0 target', () => {
+    expect(solveByWeight(ctx, 181).kind).toBe('reachable')
+    expect(solveByWeight(ctx, 0).kind).toBe('unreachable')
+    expect(projectionWeeks('weight', 6, { kind: 'atTarget' })).toBe(6)
+  })
+})
+
 describe('Reach solver — solveByWeight', () => {
   // Anchored on the real fixture's last weekly average (183.4) and 4-week fit slope
   // (-0.674285714.../wk), matching screens/01-today.png (target 170.0 -> "10 Jan 2027, 20 weeks away").
